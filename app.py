@@ -5,41 +5,72 @@ Architecture
 This file is orchestration only: it owns the widget layout and the order in
 which sections render. All computation lives in the ``src/`` package:
 
-- ``src/data/loader.py``       FastF1 loading, ``@st.cache_data`` builders
-                               (``_build_*``), live timing, proxy patch
+- ``src/data/loader.py``       4-tier zero-auth F1 loader (local ``./cache``,
+                               OpenF1, MultiViewer & Jolpica-F1 + optional FastF1
+                               LiveTiming), ``@st.cache_resource`` session sharing,
+                               lazy ``ensure_session_telemetry()``, ``@st.cache_data``
+                               builders (``_build_*`` / ``_calculate_*``), live
+                               SignalR recorder, and ``curl_cffi`` TLS proxy patch
 - ``src/charts/plotly.py``     interactive Plotly figure builders
-- ``src/charts/matplotlib.py`` static telemetry figures (channels, deltas)
+- ``src/charts/matplotlib.py`` static telemetry figures (lazy-imported in Stage 9)
+- ``src/charts/video.py``      Pillow HUD brag-video renderer + MP4/GIF encoder
+                               (lazy-imported on demand inside ``components.py``)
 - ``src/ui/styles.py``         CSS design system, team/compound colours, theme
 - ``src/ui/components.py``     self-contained section renderers (``_render_*``)
 
 Execution model
 ---------------
-Streamlit re-runs this script top to bottom on every widget interaction; there
-are no callbacks driving the page. Two mechanisms make that affordable:
+Streamlit re-runs this script top to bottom on every widget interaction. Four
+mechanisms keep reruns fast (#203):
 
-- ``st.session_state`` holds the loaded FastF1 session(s) and their cache keys,
-  so a session survives reruns and is only fetched when Load is pressed.
-- ``@st.cache_data`` builders in the loader are keyed on ``sess_key``
-  (``"{year}_{gp}_{session}"``) plus plain-DataFrame lap snapshots, so each
-  section's data is computed once per session.
+- ``st.session_state`` holds the loaded session object(s) and cache keys, so a
+  session survives reruns and is only fetched when **Load Session(s)** is clicked.
+- ``@st.cache_resource(max_entries=8, ttl=3600)`` on ``load_session`` shares
+  parsed ``Session`` instances across browser tabs without pickling overhead,
+  loading laps first (``load_telemetry=False``) and upgrading car/position data
+  lazily via ``ensure_session_telemetry()``.
+- ``@st.cache_data(ttl=3600)`` builders in ``loader.py`` are keyed on ``sess_key``
+  (``"{year}_{gp}_{session}"``) plus plain ``pd.DataFrame`` lap snapshots, so each
+  section's statistics are computed once per session.
+- ``@st.fragment`` wraps six interactive heavy sections (``_frag_brag_video``,
+  ``_frag_weekend_progression``, ``_frag_teammate_battle``, ``_frag_grid_heatmap``,
+  ``_frag_race_control``, ``_frag_track_map``) so widget clicks inside them rerun
+  only that fragment instead of all 29 sections.
 
 Render flow
 -----------
  1. Page config & imports   ``set_page_config`` must be the first Streamlit call.
  2. Sidebar                 season / GP / session pickers, optional Session 2,
-                            theme toggle, live timing controls, Load button.
- 3. Session state & loading fetch on Load; on failure clear cache and stop.
+                            theme toggle, live timing controls, Load button,
+                            connection diagnostics.
+ 3. Session state & loading laps-first fetch on Load; on failure clear cache & stop.
  4. Landing                 nothing loaded yet: show landing page and stop.
- 5. Per-session prep        driver lists, lap snapshots, race control, labels.
- 6. Driver & lap selection  Driver 1/2, lap pickers, chart view mode.
- 7. Telemetry fetch         car data for the selected laps.
- 8. Driver analysis         summaries, pace, tyres, pit stops, consistency,
-                            weather, track evolution, braking, gears, eras.
- 9. Telemetry charts        channel filter, overlapping/separate, export, deltas.
-                            The run stops before this if the lap has no telemetry.
-10. Field-wide analysis     leaderboards, speed traps, weekend progression (#156),
-                            ideal lap, teammates, heatmaps, gap, race control, positions, map, standings.
-11. PDF export & footer     sidebar debrief export of figures collected above.
+ 5. Per-session prep        driver lists, plain-DataFrame lap snapshots, race
+                            control feed, formatted driver-label closures.
+ 6. Driver & lap selection  Driver 1/2 pickers, lap selectors, chart view mode.
+ 7. Telemetry fetch         ``ensure_session_telemetry()`` upgrade + per-lap car
+                            telemetry cache (``sess_key2 or sess_key`` fallback, #209)
+                            + constructor accent re-theming.
+ 8. Driver analysis         summaries, stats, lap history, fuel-adjusted pace,
+                            stints, pit stops, undercut simulator, pit transit loss
+                            (#153), fuel-decoupled tyre deg & cliff matrix (#151),
+                            strategy simulator (#196), consistency, weather (#210),
+                            track evolution (#154), braking (#148), corner exit
+                            traction (#155), gear shifts (#149), Driving Style DNA
+                            (#197), corner geometry (#198), standing-start launch
+                            analyzer (#200), and multi-year comparison (#121).
+ 9. Telemetry charts        lazy Matplotlib import (#203), channel filter,
+                            overlapping/separate waveforms, CSV/Parquet/JSON export,
+                            speed/time deltas, and 50 m micro-sector dominance
+                            streamgraph (#199). Stops early if ``tel1`` is ``None``.
+10. Field-wide analysis     fastest-laps leaderboard, speed traps (#150), clean vs
+                            dirty air (#157), brag video fragment (#171), weekend
+                            progression fragment (#156), ideal lap (#205), teammate
+                            battle fragment (#152), grid heatmap fragment (#85),
+                            gap to leader (#206), race control fragment (#118),
+                            race position (#207), track map fragment, and
+                            championship standings & official classification.
+11. PDF export & footer     sidebar debrief PDF exporter bundling ``_export_figs``.
 
 Review notes (#177)
 -------------------
@@ -91,47 +122,126 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# Modular imports. app.py only arranges the page; the real work is imported:
-#   styles      -> CSS theme, team and tyre colours
-#   loader      -> downloading sessions and the cached data builders (_build_*)
-#   components  -> ready-made page sections (_render_*)
-#   plotly      -> chart builders used directly in this file
-from src.ui.styles import inject_styles, _toggle_theme, TEAM_COLOURS, COMPOUND_COLOURS, TRACK_STATUS_MAP, MATPLOTLIB_THEME
+# Modular imports. app.py only arranges the page; every helper, data builder,
+# UI renderer, and chart generator is imported below with a one-line summary of
+# its role so readers have a complete function index at the top of the file:
+from src.ui.styles import (
+    inject_styles,          # inject_styles(accent_hex): applies global CSS, PWA headers & dark/light variables
+    _toggle_theme,          # _toggle_theme(): callback flipping st.session_state["dark_mode"] between True/False
+    TEAM_COLOURS,           # dict mapping constructor names -> official livery hex colours
+    COMPOUND_COLOURS,       # canonical dict mapping tyre compound -> {"fill", "text", "letter"}
+    TRACK_STATUS_MAP,       # dict mapping FIA TrackStatus code ("1", "4", ...) -> (icon, label)
+    MATPLOTLIB_THEME,       # rcParams dict styling static Matplotlib telemetry waveforms
+)
 from src.data.loader import (
-    load_schedule, load_session, ensure_session_telemetry, clear_session_cache, livetiming_rejects_requests, f1_sign_in_error, format_laptime, driver_colour, hex_to_rgb,
-    _build_driver_labels, get_telemetry_cached, _format_classification_time,
-    _map_driver_id_to_number, _get_session_winner, _get_default_gp_index,
-    get_constructor_colour, is_same_team, _build_constructor_standings,
-    get_driver_standings_points, _build_driver_standings, _build_final_classification,
-    _make_fmt_driver, _build_lap_history, _build_fuel_adjusted,
-    _build_fuel_sim_leaderboard, _build_stints, _build_pit_stops, _build_tyre_deg_data,
-    _build_fuel_decoupled_tyre_deg,
-    _build_leaderboard, _build_ideal_lap, _build_gap_data, _build_position_data,
-    _get_telemetry_for_map, _get_round, start_live_recorder, stop_live_recorder,
-    get_live_recorder_status, load_live_session, _PATCH_STATUS, test_curl_cffi_request,
-    _build_race_control_messages, _build_export_csv, _build_export_parquet, _build_export_json,
-    _build_teammate_battle_data, _build_pit_transit_data
+    # ── Session, schedule & cache lifecycle ───────────────────────────────────
+    load_schedule,               # load_schedule(year) -> DataFrame of that season's Grand Prix calendar (@st.cache_data)
+    load_session,                # load_session(year, gp, session_type, load_telemetry=False) -> shared Session (@st.cache_resource)
+    ensure_session_telemetry,    # ensure_session_telemetry(sess) -> thread-safely upgrades a laps-only session with car/pos telemetry (#203)
+    clear_session_cache,         # clear_session_cache(year, gp) -> evicts corrupt disk/.cache_resource entries so retries start clean
+    livetiming_rejects_requests, # livetiming_rejects_requests() -> True when both free APIs and F1 CDN reject/fail connectivity
+    f1_sign_in_error,            # f1_sign_in_error() -> optional F1TV credential status string (None when zero-auth pipeline is active)
+    get_telemetry_cached,        # get_telemetry_cached(driver, lap, sess_key) -> per-lap car telemetry DataFrame cached in st.session_state
+    _get_telemetry_for_map,      # _get_telemetry_for_map(lap, driver, sess_k) -> merged X/Y + car telemetry DataFrame for track maps
+    # ── Formatting, driver identity & colour helpers ─────────────────────────
+    format_laptime,              # format_laptime(timedelta) -> "M:SS.mmm" string (or "—" when missing)
+    driver_colour,               # driver_colour(sess, driver) -> constructor hex colour for that driver in that season
+    hex_to_rgb,                  # hex_to_rgb("#FF8700") -> "255, 135, 0" for rgba(...) CSS strings
+    _build_driver_labels,        # _build_driver_labels(sess) -> {driver_id: "VER · Verstappen"} lookup dict
+    _make_fmt_driver,            # _make_fmt_driver(labels, fallback) -> closure formatting raw driver IDs for UI display
+    _format_classification_time, # _format_classification_time(row, is_first) -> formatted winner time, +gap, or DNF status
+    _map_driver_id_to_number,    # _map_driver_id_to_number(drv_id, sess) -> normalises 3-letter codes and car numbers
+    _get_session_winner,         # _get_session_winner(sess, drivers) -> P1 finisher (or fastest driver in Practice) for default selection
+    _get_default_gp_index,       # _get_default_gp_index(schedule, gp_names) -> index of most recently completed Grand Prix
+    get_constructor_colour,      # get_constructor_colour(team_name) -> livery hex with fuzzy suffix normalisation
+    is_same_team,                # is_same_team(team_a, team_b) -> True when two constructor strings refer to the same F1 team
+    _get_round,                  # _get_round(sess) -> championship round number integer from sess.event
+    # ── Cached statistical & strategy data builders ──────────────────────────
+    _build_constructor_standings,# _build_constructor_standings(year, round_no) -> Jolpica/Ergast constructor standings list
+    get_driver_standings_points, # get_driver_standings_points(standings, abbr, num, surname) -> season points string
+    _build_driver_standings,     # _build_driver_standings(year, round_no) -> Jolpica/Ergast driver standings list
+    _build_final_classification, # _build_final_classification(sess_k, _results_df) -> cleaned official session results DataFrame
+    _build_lap_history,          # _build_lap_history(driver, sess_k, laps_df) -> per-lap times, compounds & pit flags DataFrame
+    _build_fuel_adjusted,        # _build_fuel_adjusted(driver, sess_k, fuel_effect, laps_df) -> empty-tank normalised pace DataFrame
+    _build_fuel_sim_leaderboard, # _build_fuel_sim_leaderboard(sess_k, fuel_effect, laps_df) -> field ranked by median fuel-adj pace
+    _build_stints,               # _build_stints(driver, sess_k, laps_df) -> list of stint dicts (compound, start/end lap, tyre age)
+    _build_pit_stops,            # _build_pit_stops(driver, sess_k, laps_df) -> list of completed pit stop dicts (lap, duration, compounds)
+    _build_tyre_deg_data,        # _build_tyre_deg_data(driver, laps_df) -> raw OLS + quadratic thermal cliff stint regressions
+    _build_fuel_decoupled_tyre_deg, # _build_fuel_decoupled_tyre_deg(driver, laps_df, fuel_effect) -> fuel-corrected pure tyre wear fits
+    _build_leaderboard,          # _build_leaderboard(sess_k, laps_df) -> ranked fastest-lap table across all drivers
+    _build_ideal_lap,            # _build_ideal_lap(sess_k, laps_df) -> best S1+S2+S3 theoretical lap vs actual best per driver
+    _build_gap_data,             # _build_gap_data(sess_k, laps_df, _sess_obj) -> (gap-to-leader series dict, track-status series)
+    _build_position_data,        # _build_position_data(sess_k, laps_df) -> {driver: lap-by-lap running position Series}
+    _build_race_control_messages,# _build_race_control_messages(sess_k, _sess_obj) -> classified SC/VSC/Red/Yellow/Clear messages DataFrame
+    _build_teammate_battle_data, # _build_teammate_battle_data(sess_k, laps_df, _sess_obj) -> intra-team qualifying & race pace deltas
+    _build_pit_transit_data,     # _build_pit_transit_data(sess_k, laps_df, _sess_obj, driver) -> pit lane transit + in/out-lap deltas
+    # ── Telemetry exporters, live SignalR streaming & network diagnostics ────
+    _build_export_csv,           # _build_export_csv(driver, tel_df, lap_obj) -> UTF-8 CSV bytes for telemetry download
+    _build_export_parquet,       # _build_export_parquet(driver, tel_df, lap_obj) -> Snappy Apache Parquet bytes
+    _build_export_json,          # _build_export_json(driver, tel_df, lap_obj) -> structured JSON bytes
+    start_live_recorder,         # start_live_recorder(filename) -> spawns background SignalR WebSocket packet recorder
+    stop_live_recorder,          # stop_live_recorder(filename) -> terminates active SignalR background recorder
+    get_live_recorder_status,    # get_live_recorder_status(filename) -> {"active", "exists", "line_count", "size_bytes", ...}
+    load_live_session,           # load_live_session(year, gp, session_type, filename) -> (Session, err_msg) parsed from SignalR stream
+    _PATCH_STATUS,               # dict tracking curl_cffi TLS patch status, active data source & request errors
+    test_curl_cffi_request,      # test_curl_cffi_request() -> probes OpenF1, Jolpica, MultiViewer & F1 live timing HTTP statuses
 )
 from src.ui.components import (
-    _render_constructor_standings, _render_final_classification, _render_footer,
-    _session_info_header, lap_selector, tyre_badge_html, weather_strip_html,
-    render_summary, render_session_stats, _render_fuel_sim_leaderboard,
-    _render_pit_table, _render_leaderboard, _render_ideal_lap_section,
-    _render_gap_to_leader_section, _render_position_section, render_maps_block,
-    render_live_status_banner, _render_grid_heatmap_section, render_export_section,
-    render_telemetry_export_panel, _render_consistency_section, _render_weather_correlation_section,
-    _render_track_evolution_section,
-    _render_multi_year_comparison_section, render_tyre_crossover_matrix, render_fuel_decoupled_deg_metrics,
-    _render_braking_analysis_section, _render_traction_exit_section, _render_gear_analysis_section,
-    _render_speed_trap_section, _render_teammate_battle_section,
-    _render_pit_loss_section, _render_weekend_progression_section,
-    _render_dirty_air_section, _render_brag_video_section, _render_strategy_simulator_section,
-    _render_driving_style_dna_section, _render_corner_geometry_section,
-    _render_microsector_section, _render_launch_analysis_section
+    # ── Banners, selectors, summaries & classification tables ─────────────────
+    _render_constructor_standings, # renders Constructors' Championship HTML table with team livery accents
+    _render_final_classification,  # renders official Race/Sprint/Qualifying classification table (with Stops & CH Points)
+    _render_footer,                # renders "Made proudly in Great Britain" bottom page footer
+    _session_info_header,          # renders circuit name, country flag, round number, session icon & event date banner
+    lap_selector,                  # lap_selector(sess, driver, suffix, fmt_func) -> (selected_lap_row, driver_laps_df)
+    tyre_badge_html,               # returns inline HTML pill for a tyre compound, letter badge & fresh/worn age
+    weather_strip_html,            # returns inline HTML strip showing air/track temp, humidity, rain & track status
+    render_summary,                # renders driver headshot banner, lap/sector KPI cards, speed traps, tyre & weather strip
+    render_session_stats,          # renders 6 whole-session KPI cards (Grid, Finish, Status, Best Lap, Avg Pace, Top Speed)
+    render_live_status_banner,     # renders pulsing LIVE STREAMING / IDLE header bar when Live Timing Mode is enabled
+    # ── Pace, tyre strategy, pit loss & consistency sections ──────────────────
+    _render_fuel_sim_leaderboard,      # renders Simulated Qualifying Leaderboard ranked by median fuel-adjusted pace
+    _render_pit_table,                 # builds per-driver HTML table of pit stop laps, durations & compound transitions
+    _render_leaderboard,               # renders Fastest Laps Leaderboard HTML table across all drivers
+    _render_ideal_lap_section,         # renders Theoretical Best vs Actual Best cards ("Time Left on Table") & grid table
+    render_tyre_crossover_matrix,      # renders full-field Tyre Life & Cliff Prediction urgency matrix (🟢/🟡/🔴/✅)
+    render_fuel_decoupled_deg_metrics, # renders 4 KPI cards comparing True Mechanical Tyre Deg vs Raw Timing-Screen Deg
+    _render_pit_loss_section,          # renders Pit Lane Transit Loss stacked bar chart, stop cards & efficiency leaderboard (#153)
+    _render_strategy_simulator_section,# renders 0/1/2-stop Strategy Optimiser, mid-race re-opt & undercut risk matrix (#196)
+    _render_consistency_section,       # renders Consistency Index (0-100%), Clean Air vs Traffic cards & stint violin plot (#119)
+    _render_weather_correlation_section,# renders Track Temp vs Lap Pace dual-axis chart & rain crossover windows (#120, #210)
+    _render_track_evolution_section,   # renders Practice/Qualifying Track Grip Ramp Rate (ms/min) & condition banner (#154)
+    # ── Corner dynamics, powertrain, DNA, curvature, launch & micro-sectors ───
+    _render_braking_analysis_section,  # renders 3-subplot Braking Efficiency & Trail-Braking analysis per corner (#148)
+    _render_traction_exit_section,     # renders 3-subplot Corner Exit Traction & Throttle Aggression analysis (#155)
+    _render_gear_analysis_section,     # renders 2-subplot Engine RPM shift events & Gear 1-8 usage breakdown (#149)
+    _render_driving_style_dna_section, # renders 6-axis Driving Style DNA spider radar, archetype badge & signature table (#197)
+    _render_corner_geometry_section,   # renders 2D curvature-radius racing line map, geometric apex vs marker & line deltas (#198)
+    _render_launch_analysis_section,   # renders Lap 1 Standing-Start Reaction Time, 0-100/200 splits & grid launch leaderboard (#200)
+    _render_multi_year_comparison_section, # renders cross-season 500-point distance-aligned speed & era delta comparison (#121)
+    _render_microsector_section,       # renders 3-panel 50 m Micro-Sector Speed Delta & Dominance streamgraph (#199)
+    # ── Field-wide radars, battles, maps, media & export panels ──────────────
+    _render_speed_trap_section,        # renders 4-axis Speed Trap polar radar, constructor/PU bars & sensor leaderboard (#150)
+    _render_teammate_battle_section,   # renders Intra-Team Qualifying & Race Pace diverging bar chart & H2H matrix (#152)
+    _render_grid_heatmap_section,      # renders 3-20 driver Sector Split, Lap Pace & Top Speed Plotly heatmaps (#85)
+    _render_gap_to_leader_section,     # renders Lap-by-Lap Gap to Leader chart with flag shading & final/peak gap cards (#206)
+    _render_position_section,          # renders inverted-Y Race Position chart (P1 at top) across all laps (#207)
+    render_maps_block,                 # renders 5-tab Track Map suite (Speed/Dominance, Inputs, Replay, Corner, Traction)
+    _render_weekend_progression_section,# renders FP1->Race Weekend Progression chart, mileage & tyre allocation matrix (#156)
+    _render_dirty_air_section,         # renders Clean Air vs Dirty Air traffic-zone pace chart & overtaking rate (#157)
+    _render_brag_video_section,        # renders PCA Latent-Space Brag Video generator (MP4/GIF) & 3D manifold inspector (#171)
+    render_telemetry_export_panel,     # renders collapsible CSV / Apache Parquet / JSON lap telemetry downloader (#139)
+    render_export_section,             # renders sidebar "Generate PDF Report" Post-Race Debrief exporter (#122)
 )
 from src.charts.plotly import (
-    _lap_history_fig, _fuel_pace_fig, _stint_fig, _gap_chart_fig,
-    _speed_map_fig, _input_map_fig, build_tyre_deg_fig, build_undercut_chart, _add_flag_zones
+    _lap_history_fig,     # _lap_history_fig(pairs, selected_laps, rc_messages) -> compound-coloured Lap Time History figure
+    _fuel_pace_fig,       # _fuel_pace_fig(pairs) -> empty-tank Fuel-Adjusted Pace scatter + trend figure
+    _stint_fig,           # _stint_fig(stint_data) -> horizontal Gantt bar chart of tyre stints per driver
+    _gap_chart_fig,       # _gap_chart_fig(...) -> Gap-to-Leader Plotly figure (used via _render_gap_to_leader_section)
+    _speed_map_fig,       # _speed_map_fig(...) -> speed-coloured or 25-mini-sector dominance circuit map
+    _input_map_fig,       # _input_map_fig(...) -> throttle/brake/coast pedal-input circuit map
+    build_tyre_deg_fig,   # build_tyre_deg_fig(...) -> (Plotly deg figure with OLS/quadratic/cliff lines, stint table_rows)
+    build_undercut_chart, # build_undercut_chart(...) -> pit-window on-track gap chart marking both drivers' pit laps
+    _add_flag_zones,      # _add_flag_zones(fig, rc_messages) -> overlays SC / VSC / Red / Yellow translucent bands
 )
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
