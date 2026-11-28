@@ -1448,7 +1448,12 @@ if tel1 is None:
 
 # ── Telemetry Channel Filter ──────────────────────────────────────────────────
 # CHANGE (#203): Lazy-import matplotlib & src.charts.matplotlib only when
-# Telemetry Charts render so cold-start / landing skips Matplotlib setup.
+# Telemetry Charts render so cold-start / landing skips Matplotlib setup:
+#   style_ax(ax)                  -> applies dark/light grid, spine & tick styling
+#   build_chart(drv_list, title)  -> multi-row Matplotlib figure for selected_channels
+#   build_delta_chart(...)        -> shaded Speed Delta (km/h vs Distance) figure
+#   build_time_delta_chart(...)   -> continuous Time Delta (s vs Distance) figure
+#   AVAILABLE_CHANNELS            -> ["Speed", "Throttle", "Brake", "RPM", "Gear", "DRS"]
 import matplotlib
 import matplotlib.pyplot as plt
 from src.charts.matplotlib import style_ax, build_chart, build_delta_chart, build_time_delta_chart, AVAILABLE_CHANNELS
@@ -1517,7 +1522,8 @@ else:
 
 
 # ── Export Telemetry ──────────────────────────────────────────────────────────
-# Download the selected laps' telemetry as CSV, Parquet or JSON.
+# render_telemetry_export_panel(...) renders a collapsible CSV / Apache Parquet /
+# JSON format radio + st.download_button(s) backed by _build_export_{csv,parquet,json}.
 render_telemetry_export_panel(
     driver1,
     tel1,
@@ -1529,9 +1535,9 @@ render_telemetry_export_panel(
 )
 
 # ── Speed delta (overlapping + comparison) ────────────────────────────────────
-# Overlapping mode only. Speed Delta compares the two telemetry traces; Time
-# Delta runs fastf1.utils.delta_time on the two lap objects to show where time
-# is gained or lost along the lap.
+# Overlapping mode only. build_delta_chart() interpolates both telemetry traces
+# onto a shared distance axis; build_time_delta_chart() wraps fastf1.utils.delta_time
+# on the two lap objects to show cumulative seconds gained or lost per metre.
 
 if compare and chart_mode == "Overlapping" and tel1 is not None and tel2 is not None:
     if "Speed" in tel1.columns and "Speed" in tel2.columns:
@@ -1552,8 +1558,9 @@ if compare and chart_mode == "Overlapping" and lap1 is not None and lap2 is not 
         plt.close(fig_td)
 
 # ── Micro-Sector Speed Delta & Dominance Streamgraph (#199) ────────────────
-# Compare Mode only, in both chart modes. Session compare across different
-# Grands Prix is refused inside the renderer.
+# _render_microsector_section(...) calls _build_microsector_delta_cached() +
+# build_microsector_streamgraph_fig() to align both laps at official sector splits
+# and score every 50 m micro-sector; declines cross-circuit session comparisons.
 if compare and driver2:
     st.markdown("<div class='section-title'>🧩 Micro-Sector Speed Delta & Dominance Timeline</div>", unsafe_allow_html=True)
     # same check as Corner Geometry: one session, or both at the same Grand Prix
@@ -1623,8 +1630,14 @@ _render_dirty_air_section(
 # mode/resolution/FPS or generating a clip does not rerun the whole page.
 @st.fragment
 def _frag_brag_video():
-    # Builds a shareable highlight clip of Driver 1's lap. A Driver 2 from the
-    # same session can join (e.g. pole duel); one from another session cannot.
+    """Fragment wrapper for _render_brag_video_section (#171, #203).
+
+    Captures outer-scope Session 1 state (sess, _all_laps1, driver1, lap1,
+    sess_key, colour1) plus same-session Driver 2 when active, and delegates
+    PCA latent-manifold projection, Pillow HUD rendering, MP4/GIF encoding, and
+    the 3D manifold inspector to _render_brag_video_section() without triggering
+    a full-script rerun when the user changes video controls.
+    """
     try:
         _brag_lap_no = int(lap1["LapNumber"]) if lap1 is not None else None
     except Exception:
@@ -1641,9 +1654,13 @@ _frag_brag_video()  # draw the section now; later clicks inside it rerun only th
 # on-demand load button only updates this section.
 @st.fragment
 def _frag_weekend_progression():
-    # Loads every session of this Grand Prix for Driver 1 (on button press) to
-    # show pace and mileage across the weekend. Lap length in km comes from
-    # Driver 1's telemetry and is used to convert laps into distance.
+    """Fragment wrapper for _render_weekend_progression_section (#156, #203).
+
+    Extracts the event name from sess.event and circuit lap length (km) from
+    tel1['Distance'], then delegates on-demand laps-only loading across FP1..Race
+    (_build_weekend_progression_data) and pace/mileage/tyre-matrix rendering to
+    _render_weekend_progression_section().
+    """
     try:
         _wk_event = str(sess.event["EventName"])
         _wk_len_km = float(tel1["Distance"].max()) / 1000.0 if tel1 is not None and "Distance" in tel1.columns else None
@@ -1678,8 +1695,12 @@ else:
 # CHANGE (#203): Isolate interactive Qualifying/Race toggle inside @st.fragment.
 @st.fragment
 def _frag_teammate_battle():
-    # Each team's two drivers compared (qualifying or race pace), with the
-    # selected drivers highlighted; one tab per session in session compare
+    """Fragment wrapper for _render_teammate_battle_section (#152, #203).
+
+    Scopes the 'Qualifying Lap Delta' vs 'Race Pace Delta' radio toggle so
+    switching comparison modes re-renders only the diverging bar chart and
+    classified intra-team matrix (across one tab per session in Session Compare).
+    """
     st.markdown("<div class='section-title'>Intra-Team Teammate Battle & Qualifying Delta Matrix</div>", unsafe_allow_html=True)
     if sess2 is not None:
         tab_tb1, tab_tb2 = st.tabs([f"Session 1 Teammate Battles ({year1})", f"Session 2 Teammate Battles ({year2})"])
@@ -1712,8 +1733,12 @@ _frag_teammate_battle()
 # CHANGE (#203): Isolate heatmap mode/driver multiselect inside @st.fragment.
 @st.fragment
 def _frag_grid_heatmap():
-    # Pick 3-20 drivers to compare sector times, lap-by-lap pace or top speed
-    # as colour-coded heatmaps
+    """Fragment wrapper for _render_grid_heatmap_section (#85, #203).
+
+    Isolates the 3-20 driver multiselect and Analysis View radio ('Sector Split
+    Deltas', 'Lap-by-Lap Pace Heatmap', 'Top Speed Matrix') so interactive
+    filtering updates only this Plotly heatmap.
+    """
     st.markdown("<div class='section-title'>Multi-Driver Grid Analysis & Heatmaps</div>", unsafe_allow_html=True)
     _render_grid_heatmap_section(sess, _all_laps1, all_drivers1, sess_key, fmt_func=_fmt_driver1)
 
@@ -1746,6 +1771,13 @@ else:
 # CHANGE (#203): Isolate Race Control filter inside @st.fragment.
 @st.fragment
 def _frag_race_control():
+    """Fragment wrapper for the searchable FIA Race Control Feed table (#118, #203).
+
+    Filters the pre-built _rc_messages DataFrame by FlagType ('All', 'SAFETY CAR',
+    'VIRTUAL SAFETY CAR', 'RED FLAG', 'YELLOW FLAG', 'CLEAR', 'INVESTIGATION',
+    'INFO'), formats lap numbers ('Lap 12') and emoji flag badges, and renders
+    an interactive st.dataframe without rerunning the rest of the dashboard.
+    """
     st.markdown("<div class='section-title'>Race Control Feed</div>", unsafe_allow_html=True)
 
     if _rc_messages is None or _rc_messages.empty:
@@ -1810,9 +1842,13 @@ else:
 # @st.fragment so map interactions never rerun the full 29-section page.
 @st.fragment
 def _frag_track_map():
-    # Speed map, mini-sector dominance, pedal inputs, corner analysis and the
-    # animated race replay, in tabs. Each session gets its own key prefix
-    # ("sess1", "sess2", "single") so Streamlit widget IDs never clash.
+    """Fragment wrapper for render_maps_block (#4, #6, #78, #80, #136, #155, #203).
+
+    Delegates the 5-tab circuit map suite (Speed / 25-Mini-Sector Dominance Map,
+    Driver Pedal Inputs Map, Animated Race Replay, 4-Subplot Corner Analysis, and
+    Corner Exit Traction) to render_maps_block(). Passes distinct key_suffix
+    values ('sess1', 'sess2', 'single') so Plotly chart IDs never collide (#208).
+    """
     st.markdown("<div class='section-title'>Track Map</div>", unsafe_allow_html=True)
     if sess2 is not None:
         session_map_tabs = st.tabs([f"Session 1 ({year1})", f"Session 2 ({year2})"])
@@ -1890,11 +1926,13 @@ else:
     _render_final_classification(_cls, _hl_drivers, _hl_colours, _fmt_driver1, standings_d, laps_df=_all_laps1)
 
 # ── PDF Debrief Export & Footer ───────────────────────────────────────────────
-# Added last, once the sections above have populated _export_figs.
-# The sidebar "Generate PDF Report" button bundles the figures in _export_figs.
-# Not offered in live mode, where the data is still changing.
+# render_export_section(session_name, driver1, driver2, figs) adds the sidebar
+# "Generate PDF Report" button last, after Lap Time History, Tyre Stints, Gap to
+# Leader, and Position History have registered their Plotly figures in _export_figs.
+# Hidden in Live Timing Mode because live stream telemetry is still mutating.
 with st.sidebar:
     if not live_mode and "driver1" in locals() and "driver2" in locals():
         render_export_section(f"{year} {gp} {session_label}", driver1, driver2 if compare else None, _export_figs)
 
-_render_footer()  # credits and links at the bottom of the page
+# _render_footer() appends the theme-adaptive "Made proudly in Great Britain" footer.
+_render_footer()
