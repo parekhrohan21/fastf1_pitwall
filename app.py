@@ -276,8 +276,9 @@ with st.sidebar:
     _years = list(range(2026, 2017, -1))
     year = st.selectbox("Season", _years, index=0, label_visibility="visible")
 
-    # Download (or read from cache) that season's race calendar. Without it no
-    # Grand Prix can be picked, so a failure stops the page here.
+    # Download (or read from @st.cache_data) that season's race calendar via
+    # load_schedule(year) -> DataFrame with EventName, RoundNumber, EventDate, Session1..5.
+    # Without it no Grand Prix can be picked, so an exception renders the footer and stops.
     with st.spinner("Loading calendar…"):
         try:
             schedule = load_schedule(year)
@@ -287,7 +288,8 @@ with st.sidebar:
             _render_footer()
             st.stop()
 
-    # Pre-select the most recent Grand Prix that has already happened
+    # _get_default_gp_index(schedule, gp_names) compares timezone-normalised EventDate
+    # values against today's date to pre-select the most recent completed Grand Prix.
     _def_gp_idx = _get_default_gp_index(schedule, gp_names)
     gp = st.selectbox("Grand Prix", gp_names, index=_def_gp_idx)
 
@@ -380,7 +382,9 @@ with st.sidebar:
     if live_mode:
         with st.expander("📡 Live Streamer Controls", expanded=True):
             live_filename = st.text_input("Live Timing File", value="live_timing.txt", key="live_filename_input")
-            # Start / Stop buttons control the background recorder process
+            # Start / Stop buttons invoke start_live_recorder(filename) and
+            # stop_live_recorder(filename), which manage the background FastF1
+            # SignalRClient daemon thread and return {"success": bool, "message": str}.
             col_rec1, col_rec2 = st.columns(2)
             if col_rec1.button("▶ Start Stream", use_container_width=True):
                 res = start_live_recorder(live_filename)
@@ -400,7 +404,8 @@ with st.sidebar:
             if auto_refresh_choice != "OFF":
                 auto_refresh_sec = int(auto_refresh_choice.replace("s", ""))
 
-            # Recorder health: running or idle, packets received, file size
+            # get_live_recorder_status(filename) inspects the background thread and stream
+            # file on disk -> {"active", "exists", "line_count", "size_bytes", "last_modified"}.
             live_status = get_live_recorder_status(live_filename)
             st.caption(f"Status: {'Active Stream' if live_status['active'] else 'Idle'} | Packets: {live_status['line_count']:,} | Size: {live_status['size_bytes']/1024:.1f} KB")
 
@@ -662,18 +667,21 @@ _all_laps1: pd.DataFrame = pd.DataFrame(sess.laps.copy())
 _all_laps2: pd.DataFrame = pd.DataFrame(sess2.laps.copy()) if sess2 is not None else None
 
 # ── Race Control Messages ──────────────────────────────────────────────────────
-# Built once and shared: flag and safety car periods are shaded on Lap Time
-# History and Gap to Leader, and the full log renders in Race Control Feed.
+# _build_race_control_messages(sess_key, sess) parses sess.race_control_messages
+# once per session (@st.cache_data) into a classified DataFrame (SAFETY CAR,
+# VIRTUAL SAFETY CAR, RED FLAG, YELLOW FLAG, CLEAR, INVESTIGATION, INFO).
+# Shared by _lap_history_fig, _render_gap_to_leader_section, and _frag_race_control.
 _rc_messages = _build_race_control_messages(sess_key, sess)  # table: lap, flag type, message
 
 # ── Driver name labels (built once per session) ───────────────────────────────
-# 'VER · Verstappen'-style display labels for selectbox format_func and legends.
+# _build_driver_labels(sess) maps raw driver identifiers -> "VER · Verstappen"
+# display strings for selectbox format_func callbacks, chart legends, and tables.
 _drv_labels1: dict = _build_driver_labels(sess)
 _drv_labels2: dict = _build_driver_labels(sess2) if sess2 is not None else None
 
-# Build closures that capture the labels dicts — avoids NameError from loader.py globals
-# _fmt_driver1("VER") -> "VER · Verstappen". Driver 2's formatter falls back to
-# Session 1's names when there is no second session.
+# _make_fmt_driver(labels_dict, fallback=...) returns a pure single-argument
+# formatter function _fmt_driver(drv_id) -> "ABR · Surname" that captures the
+# session's label dictionary in a closure (avoiding module-global state).
 _fmt_driver1 = _make_fmt_driver(_drv_labels1)
 _fmt_driver2 = _make_fmt_driver(_drv_labels2 or _drv_labels1, fallback=_drv_labels1)
 
@@ -715,7 +723,9 @@ else:
 st.markdown("<div class='section-title'>Driver Selection</div>", unsafe_allow_html=True)
 col_a, col_b = st.columns([1, 1])
 with col_a:
-    # Winner (or fastest driver in practice) is pre-selected as Driver 1
+    # _get_session_winner(sess, all_drivers1) resolves P1 from sess.results for
+    # Race/Sprint/Qualifying (or the fastest-lap holder in Practice) and maps car
+    # numbers/abbreviations into the exact key format present in all_drivers1.
     _p1_drv1 = _get_session_winner(sess, all_drivers1)
     _def_d1_idx = all_drivers1.index(_p1_drv1) if _p1_drv1 in all_drivers1 else 0
     driver1 = st.selectbox(
@@ -744,8 +754,9 @@ with col_b:
             )
 
 
-# Lap pickers ("Fastest" or a lap number). lap1 / lap2 are the chosen lap rows
-# that most sections below analyse; laps1 / laps2 are all of that driver's laps.
+# lap_selector(session_obj, driver, suffix, fmt_func) filters quicklaps (falling
+# back to all timed laps), renders a "Fastest" + lap-number selectbox, and returns
+# (lap_row_series, driver_laps_df).
 col_c, col_d = st.columns([1, 1] if compare else [1, 2])
 with col_c:
     lap1, laps1 = lap_selector(sess, driver1, "_1", _fmt_driver1)
@@ -772,23 +783,24 @@ if compare and driver2:
 # Car data (speed, throttle, brake, RPM, gear, DRS) for the selected lap(s),
 # used by braking, gears, era comparison and the telemetry charts. inject_styles
 # runs again so the page accent colour follows Driver 1's team.
-# CHANGE (#203): Lazily populate car & position telemetry onto the shared session
-# object(s) only when telemetry sections are reached.
+# CHANGE (#203): ensure_session_telemetry(sess) acquires a thread lock and calls
+# sess.load(telemetry=True, ...) at most once on a laps-only FastF1 Session (no-op
+# for FreeF1Session, whose OpenF1 car/pos endpoints already fetch lazily per lap).
 with st.spinner("Loading car & position telemetry…"):
     ensure_session_telemetry(sess)
     if sess2 is not None:
         ensure_session_telemetry(sess2)
 
-# Car data for the chosen laps (None if unavailable); Driver 2 only when comparing
+# get_telemetry_cached(driver, lap, sess_key) extracts lap.get_car_data().add_distance()
+# (~300-3,000 high-frequency samples) and caches it in st.session_state under
+# f"tel_{sess_key}_{driver}_{lap_num}".
 # CHANGE (#209): Fall back to sess_key when sess_key2 is None (single-session
 # driver compare mode) so Driver 2 telemetry is never cached under key "tel_None_...".
-# (Driver 1 and Driver 2 already get separate entries because the cache key
-# also includes the driver code and lap number.)
 tel1 = get_telemetry_cached(driver1, lap1, sess_key)
 tel2 = get_telemetry_cached(driver2, lap2, sess_key2 or sess_key) if (compare and driver2 and lap2 is not None) else None
 
-# Team colour for each driver, used by every chart and card. The page accent is
-# re-themed to Driver 1's team; teal is a placeholder when there is no Driver 2.
+# driver_colour(sess, driver) looks up the driver's constructor livery hex for that
+# season; inject_styles(colour1) re-themes CSS accent variables to Driver 1's team.
 colour1 = driver_colour(sess, driver1)
 inject_styles(colour1)
 colour2 = driver_colour(sess2 if sess2 is not None else sess, driver2) if driver2 else "#27F4D2"
@@ -798,8 +810,9 @@ colour2 = driver_colour(sess2 if sess2 is not None else sess, driver2) if driver
 st.markdown("<div class='section-title'>Lap Summary</div>", unsafe_allow_html=True)
 
 
-# Two drivers -> two cards side by side; one driver -> a single card. Each card
-# shows headshot, team, lap time, sectors, tyre and weather for that lap.
+# render_summary(lap, driver, colour, session_obj, session_year) renders the
+# driver headshot + constructor badge banner, 4 sector/lap KPI cards, 4 speed-trap
+# cards (I1, I2, FL, ST), tyre_badge_html(...), and weather_strip_html(lap).
 if compare and lap2 is not None:
     s1, s2 = st.columns(2)
     with s1:
@@ -814,8 +827,9 @@ else:
 st.markdown("<div class='section-title'>Session Statistics</div>", unsafe_allow_html=True)
 
 
-# Grid, finish, status, best lap, race pace and top speed for each driver; with
-# two drivers each column gets a coloured name heading.
+# render_session_stats(driver, colour, session_obj, all_laps) computes and renders
+# 6 session-level KPI cards: Grid Position, Finish Position, Status, Best Lap,
+# Race Pace (median within 107% of best), and Top Speed (SpeedST).
 if compare and driver2:
     s1, s2 = st.columns(2)
     with s1:
@@ -1303,26 +1317,33 @@ except Exception:
     st.warning("Strategy simulator could not be rendered for this session.")
 
 # ── Driver Consistency & Stint Pace Distribution ───────────────────────────
-# Lap time spread per driver and stint. _hl_drivers / _hl_colours set here are
-# reused by the next two sections.
+# _render_consistency_section(laps_df, highlight_drivers, highlight_colours, fmt_func)
+# calls _build_consistency_analysis() + build_stint_consistency_fig() to render
+# Consistency Index (0-100%), Lap Time Std Dev, Clean Air Pace, Traffic Deficit,
+# Violin/Boxplot stint distributions, and a stint breakdown table.
 st.markdown("<div class='section-title'>Driver Consistency & Stint Pace Distribution</div>", unsafe_allow_html=True)
 _hl_drivers = [driver1] + ([driver2] if compare and driver2 else [])
 _hl_colours = [colour1] + ([colour2] if compare and driver2 else [])
 _render_consistency_section(_all_laps1, _hl_drivers, _hl_colours, _fmt_driver1)
 
 # ── Track Temperature & Weather Impact Correlation ─────────────────────────
-# Lap pace against track temperature, read from the session's weather data.
+# _render_weather_correlation_section(...) merges weather sensors onto lap timestamps
+# via _build_weather_correlation_data() and plots Track Temp vs Lap Pace via
+# build_weather_correlation_fig() (falling back to pace-only on 2018-2022 Jolpica data, #210).
 _render_weather_correlation_section(sess_key, _all_laps1, sess, _hl_drivers, _hl_colours, _fmt_driver1)
 
 # ── Track Evolution & Grip Improvement Ramp (Practice / Qualifying only) ───
-# Practice and Qualifying only. The session gate lives inside the renderer,
-# which is why session_type is passed; other sessions render nothing.
+# _render_track_evolution_section(...) gates on Practice/Qualifying session_type,
+# removes driver knockout bias via fixed effects, and fits Theil-Sen + MAD robust
+# regression (_build_track_evolution_data) to report Track Ramp Rate (ms/min) & Grip Gain (s).
 _render_track_evolution_section(
     sess_key, _all_laps1, sess, session_type, _hl_drivers, _hl_colours, _fmt_driver1
 )
 
 # ── Braking Efficiency & Trail-Braking Zone Analysis ───────────────────────
-# Needs Driver 1 telemetry; adds Driver 2 when comparing.
+# _render_braking_analysis_section(...) slices [-350 m, +100 m] around the chosen
+# turn apex, calls _calculate_braking_metrics() + build_braking_efficiency_fig(),
+# and renders 4 braking KPI cards + 3-subplot deceleration/speed/pedal chart (#148).
 st.markdown("<div class='section-title'>Braking Efficiency & Trail-Braking Zone Analysis</div>", unsafe_allow_html=True)
 if tel1 is not None:
     _render_braking_analysis_section(
@@ -1331,19 +1352,22 @@ if tel1 is not None:
     )
 
 # ── Corner Exit Traction & Throttle Pick-Up Analysis ───────────────────────
-# Measures throttle application aggression, hesitation lifts, and traction drive.
+# _render_traction_exit_section(...) slices [-60 m, +260 m] around the chosen turn
+# apex, calls _calculate_traction_metrics() (flagging >=85% apex throttle as "Flat out")
+# + build_traction_exit_fig(), and renders 4 traction KPI cards + 3-subplot chart (#155).
 st.markdown("<div class='section-title'>Corner Exit Traction & Throttle Pick-Up Analysis</div>", unsafe_allow_html=True)
 if tel1 is not None:
-    # key_suffix is left at its default "main". The Track Map's "Traction & Exit"
-    # tab draws the same chart again with key_suffix "maptab_...", so the two
-    # copies get different chart IDs (#208).
+    # key_suffix defaults to "main" here; render_maps_block Tab 5 passes "maptab_..."
+    # so both instances receive distinct st.plotly_chart element IDs (#208).
     _render_traction_exit_section(
         sess_key, sess, lap1, lap2, driver1, driver2, colour1, colour2, compare,
         fmt_func1=_fmt_driver1, fmt_func2=_fmt_driver2
     )
 
 # ── Gear Shift Strategy & RPM Power Band Optimization ──────────────────────
-# Gear usage, shift points and RPM bands from the fetched telemetry.
+# _render_gear_analysis_section(...) runs _calculate_gear_shift_metrics() +
+# build_gear_shift_fig() to detect upshifts, downshifts, tactical short-shifts
+# (<11,000 RPM at >60% throttle), redline shifts, and Gear 1-8 distance shares (#149).
 st.markdown("<div class='section-title'>Gear Shift Strategy & RPM Power Band Optimization</div>", unsafe_allow_html=True)
 if tel1 is not None:
     _render_gear_analysis_section(
@@ -1353,8 +1377,9 @@ if tel1 is not None:
     )
 
 # ── Driver Driving Style DNA & Apex Aggression Spider Radar (#197) ──────────
-# Scores six driving traits (0-100) from the lap's telemetry and draws them on
-# a radar chart with a driving-style label; needs Driver 1 telemetry.
+# _render_driving_style_dna_section(...) calls _calculate_driving_style_dna()
+# (6 normalised 0-100 axes with X/Y yaw-rate fallback when Steering is absent) +
+# build_driving_style_dna_fig() to render archetype badges, spider radar & signature table.
 st.markdown("<div class='section-title'>🧬 Driver Driving Style DNA & Apex Aggression Spider Radar</div>", unsafe_allow_html=True)
 if tel1 is not None:
     _render_driving_style_dna_section(
@@ -1364,8 +1389,9 @@ if tel1 is not None:
     )
 
 # ── Corner Geometry & Minimum-Radius Apex Trajectory Curvature (#198) ────────
-# Line deltas only make sense on one circuit, so a session compare against a
-# different Grand Prix shows Driver 1 alone.
+# _render_corner_geometry_section(...) calls _build_corner_geometry_cached(),
+# _compare_corner_lines(), and build_corner_geometry_fig() to map curvature radius R=1/k
+# and geometric apex offsets; same_circuit disables H2H line deltas across different GPs.
 st.markdown("<div class='section-title'>📐 Corner Geometry & Minimum-Radius Apex Analysis</div>", unsafe_allow_html=True)
 # True when there is one session, or both sessions are at the same Grand Prix
 try:
