@@ -1,3 +1,15 @@
+"""
+Interactive Plotly figure builders for race pace, strategy, circuit maps, and telemetry analytics.
+
+Design Conventions:
+  - Transparent `paper_bgcolor` / `plot_bgcolor` (`rgba(0,0,0,0)`) so figures adapt cleanly
+    to both Dark Mode and Light Mode surfaces.
+  - Canonical `COMPOUND_COLOURS` imported from `src/ui/styles.py` as the single source of
+    truth for Soft/Medium/Hard/Intermediate/Wet markers and bars.
+  - `_add_flag_zones()` overlays Safety Car, VSC, Red Flag, and Yellow Flag lap windows
+    onto lap-indexed race charts.
+"""
+
 import plotly.graph_objects as go
 import numpy as np
 import pandas as pd
@@ -393,6 +405,14 @@ def _gap_chart_fig(gap_to_leader, highlight_drivers, highlight_colours, session_
 
 
 def _speed_map_fig(l_obj, drv: str, col: str, sess_key: str, l_obj2=None, drv2=None, col2=None):
+    """
+    Build the GPS Track Map figure (`(fig, warning_msg)`).
+
+    In single-driver mode, plots the full circuit outline in `col`. In Compare Mode
+    (when both laps carry `Speed` and `Distance`), partitions the lap into 25 equal
+    mini-sectors and colours each segment by the driver with the higher mean speed,
+    appending `next_idx` at each boundary so adjacent segments join without visual gaps.
+    """
     tel = _get_telemetry_for_map(l_obj, drv, sess_key)
     if tel is None or tel.empty:
         return None, "GPS position telemetry is not available for this lap."
@@ -483,6 +503,12 @@ def _speed_map_fig(l_obj, drv: str, col: str, sess_key: str, l_obj2=None, drv2=N
 
 
 def _input_map_fig(l_obj, drv: str, col: str, sess_key: str):
+    """
+    Build the GPS Driver Inputs circuit map (`(fig, warning_msg)`).
+
+    Overlays colour-coded pedal states onto a grey track outline: Red (`Brake > 0`),
+    Green (`Throttle >= 99%`), and Yellow (partial throttle / coasting modulation).
+    """
     tel = _get_telemetry_for_map(l_obj, drv, sess_key)
     if tel is None or tel.empty:
         return None, "GPS position telemetry is not available for this lap."
@@ -540,6 +566,14 @@ def _input_map_fig(l_obj, drv: str, col: str, sess_key: str):
 
 
 def build_replay_fig(session_obj):
+    """
+    Build an animated multi-car circuit replay figure (`(replay_fig, err_msg)`).
+
+    Resamples every driver's `session_obj.pos_data` (`X`, `Y`) onto a uniform 5-second
+    `SessionTime` grid (capped at `MAX_FRAMES = 500`), masks cars with `NaN` once they
+    retire (`t_grid > retired_at + T_STEP`), thins the static circuit outline to ~1,000
+    points, and attaches interactive Play/Pause buttons plus a scrubbed time slider.
+    """
     # ── Build driver number → abbr + colour map
     drv_meta = {}
     for drv_num in session_obj.drivers:
@@ -747,10 +781,20 @@ def build_replay_fig(session_obj):
 
 
 def build_corner_fig(win1, win2, driver, other_driver, colour, other_colour, apex_dist, fmt_func=None):
+    """
+    Build a 4-row corner performance subplot (`(fig, stats1, stats2)`) around `apex_dist`.
+
+    Subplots:
+      1. 2D Racing Line (`X`/`Y`) annotated with minimum-speed apex stars and braking-onset crosses
+      2. Speed profile vs distance relative to apex (`[-200 m, +100 m]`)
+      3. Steering wheel angle (`Steering`, in degrees)
+      4. Binary DRS activation state (`OFF` / `ON`)
+    """
     def compute_stats(df):
         if df is None or df.empty:
             return None
         
+        # Locate minimum cornering speed as the true dynamic apex inside the corner window
         apex_speed = df["Speed"].min()
         apex_rows = df[df["Speed"] == apex_speed]
         if apex_rows.empty:
@@ -767,6 +811,7 @@ def build_corner_fig(win1, win2, driver, other_driver, colour, other_colour, ape
         
         pre_apex_df = df[df["Distance"] <= apex_d]
         
+        # Detect initial braking point from Brake channel, falling back to sharp speed drop (dSpeed < -1 km/h)
         if "Brake" in df.columns and (pre_apex_df["Brake"] > 0).any():
             brk_row = pre_apex_df[pre_apex_df["Brake"] > 0].iloc[0]
             braking_d = brk_row["Distance"]
@@ -986,6 +1031,13 @@ def build_tyre_deg_fig(
     compare: bool,
     show_fuel_corrected: bool = True
 ):
+    """
+    Build the Tyre Degradation Curves figure and summary table rows (`(fig_deg, table_rows)`).
+
+    Plots per-stint `TyreLife` scatter points, OLS linear degradation trendlines (`s/lap`),
+    quadratic thermal degradation curves, and predicted tyre-cliff vertical markers,
+    toggling between fuel-decoupled true compound wear and raw timing slopes.
+    """
     fig_deg = go.Figure()
     table_rows = []
     has_decoupled = False

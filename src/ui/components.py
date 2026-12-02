@@ -1,3 +1,20 @@
+"""
+Reusable Streamlit UI section renderers, KPI card blocks, HTML leaderboards, and export controls.
+
+Rendering Guardrails:
+  1. Unindented HTML Blocks (`4704403` / ADR-036): Multi-line HTML markup passed to
+     `st.markdown(..., unsafe_allow_html=True)` must use flush-left concatenated strings
+     with zero whitespace-only blank lines or 4-space indentation so CommonMark never
+     terminates an HTML block early and renders rows as raw code blocks.
+  2. Light/Dark Adaptive Colours: Pure-white constructor hexes (`#ffffff`, e.g. Audi or
+     Cadillac) must adapt to `var(--text-color)` in table text so labels stay readable
+     on light backgrounds.
+  3. Unique Chart Keys (`#208`): Every `st.plotly_chart` rendered inside reusable tabs or
+     Session-Compare views must carry a unique `key=` scoped by `sess_k` and `key_suffix`.
+  4. Compound Palette: Always read `COMPOUND_COLOURS[name]["fill"]` / `["text"]` / `["letter"]`
+     from `src/ui/styles.py` rather than hard-coding tyre hexes.
+"""
+
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -324,8 +341,15 @@ def _session_info_header(session, sess_type_code: str) -> None:
 
 
 def lap_selector(session_obj, driver: str, suffix: str = "", fmt_func=None):
+    """
+    Render a `'Fastest'` + lap-number dropdown for `driver` and return `(selected_lap, dlaps)`.
+
+    Prefers representative quicklaps (`pick_quicklaps()`) so in/out laps do not skew default
+    options, falling back to all timed laps if no quicklap passes FastF1's 107% filter.
+    """
     dlaps = session_obj.laps.pick_drivers(driver).pick_quicklaps().reset_index(drop=True)
     if dlaps.empty:
+        # Wet or disrupted sessions may have zero quicklaps; fall back to any lap with a valid LapTime
         dlaps = session_obj.laps.pick_drivers(driver).dropna(subset=["LapTime"]).reset_index(drop=True)
     if dlaps.empty:
         st.warning(f"No valid laps for {fmt_func(driver) if fmt_func else driver}.")
@@ -338,6 +362,7 @@ def lap_selector(session_obj, driver: str, suffix: str = "", fmt_func=None):
 
 
 def tyre_badge_html(compound: str, age_str: str, fresh: bool) -> str:
+    """Build an inline HTML tyre compound pill using canonical `COMPOUND_COLOURS` and tyre age."""
     raw    = str(compound).upper() if compound and compound != "?" else "UNKNOWN"
     pal    = COMPOUND_COLOURS.get(raw, COMPOUND_COLOURS["UNKNOWN"])
     col    = pal["fill"]
@@ -354,6 +379,7 @@ def tyre_badge_html(compound: str, age_str: str, fresh: bool) -> str:
 
 
 def weather_strip_html(lap) -> str:
+    """Build the compact weather and track-status HTML strip (air/track temp, humidity, rain, flag) for `lap`."""
     try:
         w = lap.get_weather_data()
         air = f"{w['AirTemp']:.1f}°C" if not pd.isna(w.get("AirTemp")) else "—"
@@ -361,6 +387,7 @@ def weather_strip_html(lap) -> str:
         hum = f"{w['Humidity']:.0f}%" if not pd.isna(w.get("Humidity")) else "—"
         rain = "Yes" if w.get("Rainfall") else "No"
 
+        # FastF1 concatenates multiple status codes (e.g. '12') when a flag changes mid-lap
         ts = str(lap.get("TrackStatus", "1"))
         if len(ts) > 1:
             status_str = "Multiple"
@@ -413,6 +440,13 @@ def render_live_status_banner(status_info: dict, auto_refresh: bool = False, int
 
 
 def render_summary(lap, driver: str, colour: str = "#FF8700", session_obj=None, session_year=None):
+    """
+    Render the selected-lap summary block for `driver`.
+
+    Displays the driver headshot + constructor banner, 4 lap/sector timing KPI cards,
+    4 speed-trap cards (`I1`, `I2`, `FL`, `ST`), the tyre compound/age pill, and the
+    ambient weather strip.
+    """
     if lap is None:
         return
     try:
@@ -520,6 +554,10 @@ def render_summary(lap, driver: str, colour: str = "#FF8700", session_obj=None, 
 
 
 def render_session_stats(driver: str, colour: str, session_obj=None, all_laps=None):
+    """
+    Render 6 whole-session KPI cards for `driver`: Grid Position, Finish Position,
+    Classification Status, Best Lap, Race Pace (107%-filtered median), and Top Speed (`SpeedST`).
+    """
     try:
         active_sess = session_obj if session_obj is not None else sess
         active_laps = all_laps if all_laps is not None else _all_laps1
@@ -847,6 +885,11 @@ def _render_ideal_lap_section(ideal_df, highlight_drivers: list, highlight_colou
 
 
 def _render_gap_to_leader_section(sess_k, laps_df, session_obj, highlight_drivers, highlight_colours, fmt_func=None, rc_messages=None):
+    """
+    Render the Gap-to-Leader evolution chart with flag-zone overlays and Final/Peak Gap KPI cards.
+
+    Returns the Plotly `Figure` so `app.py` can include it in the Post-Race Debrief PDF export.
+    """
     gtl_data, ts_data = _build_gap_data(sess_k, laps_df, session_obj)
     if gtl_data is None:
         st.info("Gap to Leader data is not available for this session.")
@@ -879,6 +922,10 @@ def _render_gap_to_leader_section(sess_k, laps_df, session_obj, highlight_driver
 
 
 def _render_position_section(sess_k, laps_df, highlight_drivers, highlight_colours, fmt_func=None):
+    """
+    Render the lap-by-lap Race Position chart (`P1` at top) with faint field context lines
+    and vivid team-coloured traces for the selected driver(s). Returns the Plotly `Figure`.
+    """
     pos_data = _build_position_data(sess_k, laps_df)
     if pos_data is None or not pos_data:
         st.info("Race position data is not available for this session type "
@@ -974,6 +1021,14 @@ def _render_position_section(sess_k, laps_df, highlight_drivers, highlight_colou
 def render_maps_block(session_obj, sess_k: str, driver: str, colour: str, lap, key_suffix: str = "single",
                       other_driver: str | None = None, other_colour: str | None = None, other_lap=None,
                       fmt_func=None, **kwargs):
+    """
+    Render the 5-tab interactive circuit analysis suite:
+      1. Track Map (single-driver circuit trace or 25-mini-sector speed dominance)
+      2. Driver Inputs (full-throttle / braking / coasting GPS overlay)
+      3. Race Replay (animated multi-car timeline cached in `st.session_state`)
+      4. Corner Analysis (apex speed, braking distance, steering angle, DRS)
+      5. Traction & Exit (throttle pick-up dynamics with unique `maptab_{key_suffix}` keys)
+    """
     compare = bool(other_driver and other_lap is not None)
     map_tab1, map_tab2, map_tab3, map_tab4, map_tab5 = st.tabs([
         "🎨  Track Map",
@@ -1184,6 +1239,7 @@ def _render_grid_heatmap_section(sess, laps_df: pd.DataFrame, all_drivers: list[
 
 # ── Debrief Report Export ─────────────────────────────────────────────────────
 def _build_pdf_report(session_name: str, driver1: str, driver2: str, figs: dict) -> bytearray:
+    """Rasterise registered Plotly figures via Kaleido and assemble a multi-page FPDF debrief byte buffer."""
     from fpdf import FPDF
     import tempfile
     
@@ -1202,7 +1258,7 @@ def _build_pdf_report(session_name: str, driver1: str, driver2: str, figs: dict)
     pdf.cell(w=0, h=10, text=driver_str, new_x="LMARGIN", new_y="NEXT", align="C")
     pdf.ln(5)
     
-    # Render each figure
+    # Render each figure to a high-DPI temporary PNG and embed it across PDF pages
     for title, fig in figs.items():
         if fig is None: continue
         
@@ -1225,6 +1281,7 @@ def _build_pdf_report(session_name: str, driver1: str, driver2: str, figs: dict)
     return pdf.output()
 
 def render_export_section(session_name: str, driver1: str, driver2: str, figs: dict):
+    """Render the sidebar Post-Race Debrief PDF generation button and file download trigger."""
     import streamlit as st
     st.markdown("---")
     st.subheader("📥 Export Post-Race Debrief")

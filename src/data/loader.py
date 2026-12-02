@@ -1,3 +1,29 @@
+"""
+Multi-source Formula 1 data ingestion, caching, and analytical computation layer.
+
+Architecture & Guardrails:
+  1. Zero-Auth 4-Tier Pipeline (ADR-031):
+     - Tier 1: Local pre-cached FastF1 `.ff1pkl` sessions (`./cache` and legacy
+       read-only `./src/data/cache` fallback).
+     - Tier 2: Free OpenF1 API (`api.openf1.org/v1`) for 2023–present laps, stints,
+       pit stops, 6-channel car telemetry, 3D GPS track coordinates, weather, and
+       race control messages.
+     - Tier 3: Free MultiViewer Circuit API (`api.multiviewer.app`) for corner apex
+       geometry and track rotation.
+     - Tier 4: Free Jolpica-F1 API (`api.jolpi.ca/ergast/f1`) for 2018–present
+       schedules, standings, grids, and race classifications (plus optional F1TV
+       LiveTiming sign-in when `F1_USERNAME` / `F1_PASSWORD` are configured).
+  2. Anti-Bot TLS Impersonation: Patches FastF1 / requests transport via `curl_cffi`
+     (`chrome120`) to avoid CloudFront / Cloudflare HTTP 403 blocks on cloud hosts.
+  3. Streamlit Caching Rules (#203 / ADR-035):
+     - Unhashable session objects use `@st.cache_resource(max_entries=8)`.
+     - Analytical builders use `@st.cache_data` keyed on `sess_k: str` and plain
+       `pd.DataFrame(session.laps)` copies (stripping FastF1 `Laps` subclasses so
+       Streamlit's hasher never fails).
+     - Per-lap ~3,000-row telemetry subclasses are memoised in `st.session_state`
+       via `get_telemetry_cached()`.
+"""
+
 import os
 import io
 import json
@@ -285,16 +311,20 @@ except Exception as exc:
 
 
 def hex_to_rgb(hex_col: str) -> str:
+    """Convert a `#RRGGBB` or `#RGB` hex colour string to `'R,G,B'` for CSS `rgba(...)` rules."""
     hex_col = hex_col.lstrip("#")
+    # Expand 3-digit shorthand hex (e.g. 'F80' -> 'FF8800') before base-16 parsing
     if len(hex_col) == 3:
         hex_col = "".join([c*2 for c in hex_col])
     try:
         return ",".join(str(int(hex_col[i:i+2], 16)) for i in (0, 2, 4))
     except Exception:
+        # Fall back to McLaren papaya orange if a malformed colour string is supplied
         return "255, 135, 0"
 
 
 def _team_logo(team: str, year: int = 2024) -> str:
+    """Resolve a constructor name to its official Formula 1 media CDN logo URL for `year`."""
     t = team.lower()
     mapping = {
         "red bull": "red-bull-racing-logo.png",
@@ -314,6 +344,7 @@ def _team_logo(team: str, year: int = 2024) -> str:
         "renault": "renault-logo.png",
         "alphatauri": "alphatauri-logo.png"
     }
+    # Match constructor substrings case-insensitively so sponsor-prefixed names still resolve
     for k, filename in mapping.items():
         if k in t:
             return f"https://media.formula1.com/content/dam/fom-website/teams/{year}/{filename}"
@@ -321,6 +352,7 @@ def _team_logo(team: str, year: int = 2024) -> str:
 
 
 def _team_colour(team: str) -> str:
+    """Return the livery hex colour for `team` by substring-matching `TEAM_COLOURS` (`#FF8700` fallback)."""
     for k, v in TEAM_COLOURS.items():
         if k.lower() in team.lower():
             return v
@@ -2456,6 +2488,7 @@ def clear_session_cache(year: int, gp: str):
 
 
 def format_laptime(td) -> str:
+    """Format a `pd.Timedelta` lap or sector duration as `'M:SS.mmm'`, returning `'N/A'` when missing."""
     try:
         if pd.isna(td):
             return "N/A"
@@ -2466,6 +2499,7 @@ def format_laptime(td) -> str:
 
 
 def driver_colour(sess, driver: str) -> str:
+    """Look up `driver`'s constructor in `sess` and return its team livery hex colour."""
     try:
         return _team_colour(sess.get_driver(driver).get("TeamName", ""))
     except Exception:
@@ -2493,6 +2527,14 @@ def _build_driver_labels(session) -> dict:
 
 
 def get_telemetry_cached(driver: str, lap, sess_key: str):
+    """
+    Fetch and memoise distance-indexed car telemetry for `(sess_key, driver, lap)` in `st.session_state`.
+
+    Uses `st.session_state` rather than `@st.cache_data` because `lap` and FastF1/FreeF1
+    ~3,000-row `Telemetry` DataFrame subclasses are unhashable by Streamlit's cache hasher.
+    Callers in single-session Compare Mode pass `sess_key2 or sess_key` (#209) so `sess_key`
+    is never `None` when Driver 2 shares the primary session.
+    """
     if lap is None:
         return None
     try:
@@ -2502,6 +2544,7 @@ def get_telemetry_cached(driver: str, lap, sess_key: str):
     key = f"tel_{sess_key}_{driver}_{lap_num}"
     if key not in st.session_state:
         try:
+            # Compute cumulative lap distance (m) once and reuse across waveform, delta, and export panels
             st.session_state[key] = lap.get_car_data().add_distance()
         except Exception as exc:
             st.warning(f"⚠️ No telemetry for {driver}: {exc}")
@@ -2629,14 +2672,20 @@ def _get_default_gp_index(schedule, event_names: list) -> int:
 
 
 def get_constructor_colour(name: str) -> str:
-    # Try exact match first
+    """
+    Resolve a FastF1, OpenF1, or Jolpica/Ergast constructor name to a hex colour.
+
+    Runs a 3-pass lookup (exact key -> bidirectional substring -> suffix-stripped match)
+    before falling back to neutral silver-grey (`#B6BABD`).
+    """
+    # Pass 1: exact match against canonical TEAM_COLOURS keys
     if name in TEAM_COLOURS:
         return TEAM_COLOURS[name]
-    # Try case-insensitive matching/substring matching
+    # Pass 2: case-insensitive substring match in either direction
     for k, v in TEAM_COLOURS.items():
         if k.lower() in name.lower() or name.lower() in k.lower():
             return v
-    # Try stripping common suffixes like "F1 Team", "Racing", etc.
+    # Pass 3: strip common corporate suffixes ("F1 Team", "Racing") and compare stems
     clean_name = name.replace("F1 Team", "").replace("Racing", "").strip()
     for k, v in TEAM_COLOURS.items():
         clean_k = k.replace("F1 Team", "").replace("Racing", "").strip()
@@ -2646,6 +2695,7 @@ def get_constructor_colour(name: str) -> str:
 
 
 def is_same_team(team_a: str, team_b: str) -> bool:
+    """Return True if two constructor strings refer to the same team across FastF1 and Jolpica/Ergast naming."""
     if not team_a or not team_b:
         return False
     clean_a = team_a.replace("F1 Team", "").replace("Racing", "").strip().lower()
@@ -2673,6 +2723,12 @@ def _build_constructor_standings(year: int, round_no: int = None):
 
 
 def get_driver_standings_points(standings_list, drv_abbr: str, drv_num: str, drv_lastname: str) -> str:
+    """
+    Look up a driver's championship points string in a Jolpica/Ergast `DriverStandings` list.
+
+    Checks 3-letter `code`, `permanentNumber`, and `familyName` in order so mid-season
+    stand-ins or differing car numbers still match cleanly; returns `'—'` when absent.
+    """
     if not standings_list:
         return "—"
     
@@ -4052,6 +4108,7 @@ def _get_telemetry_for_map(_lap, driver: str, sess_k: str):
 
 
 def _get_round(session):
+    """Extract the integer championship `RoundNumber` from `session.event`, or `None` for testing/unknown."""
     try:
         ev = session.event
         if ev is not None and "RoundNumber" in ev:

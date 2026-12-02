@@ -1,3 +1,15 @@
+"""
+Global design tokens, canonical F1 colour palettes, theme state, and CSS / PWA injection.
+
+Provides:
+  - `TEAM_COLOURS`: Multi-era constructor livery hex lookup (2014–present + aliases).
+  - `COMPOUND_COLOURS`: Single source of truth for Pirelli tyre compound `fill`, `text`,
+    and `letter` tokens across all charts and badges.
+  - `TRACK_STATUS_MAP` & `MATPLOTLIB_THEME`: FIA track-flag labels and transparent rcParams.
+  - `_toggle_theme()` & `inject_styles()`: Dynamic constructor-accent CSS variables,
+    high-contrast Dark/Light BaseWeb widget overrides, and embedded base64 W3C PWA manifest.
+"""
+
 import streamlit as st
 import streamlit.components.v1 as components
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -96,6 +108,12 @@ def _toggle_theme():
     st.session_state["dark_mode"] = not st.session_state["dark_mode"]
 
 def inject_styles(primary_colour="#FF8700"):
+    """
+    Inject the W3C Progressive Web App manifest and global Dark/Light Pit Wall stylesheet.
+
+    Applies `primary_colour` (resolved from Driver 1's constructor livery) as the active
+    accent colour across cards, buttons, sliders, and BaseWeb dropdown portals.
+    """
     if "dark_mode" not in st.session_state:
         st.session_state["dark_mode"] = True
     dark_mode = st.session_state["dark_mode"]

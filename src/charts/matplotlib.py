@@ -1,3 +1,12 @@
+"""
+Static high-density Matplotlib waveform and lap-delta chart builders.
+
+Renders multi-channel distance-aligned car telemetry (`Speed`, `Throttle`, `Brake`, `RPM`,
+`Gear`, `DRS`) with proportional subplot height scaling, continuous speed deltas
+(`build_delta_chart`), and cumulative time deltas (`build_time_delta_chart`). Callers must
+close returned figures via `plt.close(fig)` after `st.pyplot(fig)` to prevent memory leaks.
+"""
+
 import matplotlib.pyplot as plt
 import matplotlib.gridspec as gridspec
 import matplotlib.ticker as ticker
@@ -21,6 +30,7 @@ AVAILABLE_CHANNELS = list(CHANNEL_CONFIG.keys())
 
 
 def style_ax(ax, ylabel: str, special: str = ""):
+    """Apply subtle Pit Wall grid/spine styling and discrete On/Off ticks for `brake` and `drs` channels."""
     ax.set_ylabel(ylabel, fontsize=11, labelpad=8)
     ax.grid(True, linestyle=":", linewidth=0.3, alpha=0.8, color="#888888")
     ax.tick_params(axis="both", length=3, labelsize=10, colors="#888888")
@@ -28,10 +38,12 @@ def style_ax(ax, ylabel: str, special: str = ""):
         spine.set_edgecolor("#888888")
         spine.set_alpha(0.3)
     if special == "brake":
+        # Binary brake pedal state (0 = Off, 1 = On)
         ax.set_ylim(-0.05, 1.05)
         ax.set_yticks([0, 1])
         ax.set_yticklabels(["Off", "On"], fontsize=10)
     elif special == "drs":
+        # FastF1 encodes active DRS flap open states at codes 8/10/12/14 and closed at 0–4
         ax.set_ylim(-1, 15)
         ax.set_yticks([0, 8, 12])
         ax.set_yticklabels(["Off", "On", "On"], fontsize=9)
@@ -147,6 +159,12 @@ def build_chart(
 
 
 def build_delta_chart(tel1, tel2, colour1, colour2, label1, label2):
+    """
+    Plot continuous speed difference (`Driver 1 Speed − Driver 2 Speed`) over lap distance.
+
+    Interpolates `tel2['Speed']` onto `tel1['Distance']` so unequal sample timestamps align
+    cleanly, shading regions above zero in `colour1` (`label1` faster) and below zero in `colour2`.
+    """
     speed2_i = np.interp(tel1["Distance"], tel2["Distance"], tel2["Speed"])
     delta = tel1["Speed"].values - speed2_i
 
