@@ -66,6 +66,7 @@ sequence; the mapping is given in each record where one exists.
 | [034](#adr-034--standing-start-launch-telemetry-and-first-crossing-interpolation) | Standing-start launch telemetry and first-crossing interpolation | #200 |
 | [035](#adr-035--unified-disk-cache-shared-session-resource-and-lazy-telemetry) | Unified disk cache, shared session resource and lazy telemetry | #203 |
 | [036](#adr-036--widget-key-disambiguation-unindented-markdown-html-and-historical-weather-fallback) | Widget-key disambiguation, unindented Markdown HTML and historical weather fallback | #204, #205–#210 |
+| [037](#adr-037--team-radio-placed-on-laps-by-recording-time) | Team radio placed on laps by recording time | #211 |
 
 ---
 
@@ -685,3 +686,25 @@ plus out-lap sector deltas $S_1, S_2, S_3$ against clean sector baselines. A sta
 5. Concatenate all multi-line HTML tables and cards in `src/ui/components.py` without triple-quoted blank lines or ≥ 4 leading spaces after newlines, adapt `#ffffff` constructor text to `var(--text-color)` with bordered swatches, and always index `COMPOUND_COLOURS[...]["fill"]`.
 
 **Consequences & guardrails.** All downstream charts, Track Map tabs, Multi-Session Compare tabs, Pit Lane / Speed Trap / Teammate Battle HTML tables, and 2018–2022 historical weather pace charts render cleanly without exceptions or raw HTML leaks. Guarded by `tests/test_chart_fixes_204.py` and an AST + CommonMark check in `tests/test_pit_transit_loss.py` (227 total tests across 29 modules).
+
+
+---
+
+## ADR-037 — Team radio placed on laps by recording time
+
+**Issue / PR:** #211 · `AGENT.md` Decision #54 · notes above `RADIO_FIRST_YEAR` in `src/data/loader.py`
+
+**Context.** OpenF1 lists each broadcast radio clip with a UTC `date`. In the races checked, that date was usually 10–60 s after the time in the MP3's file name, enough to put a clip on the wrong lap. Some file names were minutes *later* than `date`, so they cannot be trusted alone.
+
+**Decision.**
+1. Work out the file names' time zone from the typical gap to `date`, rounded to 30 minutes.
+2. Use the file-name time if it is 0–120 s before `date`; otherwise use `date`.
+3. Place each clip on its own driver's laps. Place race control events on the first selected driver's laps.
+4. Count only the start of SC, VSC and red flag periods, including the 2026 wording "VSC DEPLOYED".
+5. Save a clip list to disk only once the session is over 6 h old, so a partial live list is never kept.
+
+**Alternatives & trade-offs.**
+- *Use `date` alone*: simpler, but late by about 30 s for most clips.
+- *Use race control lap numbers*: these follow the leader and do not match other drivers' laps.
+
+**Consequences & guardrails.** Laps can still be one out near the line. There is no check against the broadcast itself. Only links to `livetiming.formula1.com` are played. `tests/test_team_radio.py` (29 tests).
