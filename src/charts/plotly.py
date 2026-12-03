@@ -3625,3 +3625,57 @@ def build_launch_analysis_fig(
         legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="right", x=1),
     )
     return fig
+
+
+# ── Team Radio Timeline (#211) ────────────────────────────────────────────────
+# Line colours for the race control events drawn behind the radio markers
+_RADIO_EVENT_COLOURS = {
+    "SAFETY CAR": "#FF8C00",
+    "VIRTUAL SAFETY CAR": "#D4A900",
+    "RED FLAG": "#DC0000",
+}
+_RADIO_EVENT_SHORT = {"SAFETY CAR": "SC", "VIRTUAL SAFETY CAR": "VSC", "RED FLAG": "RED"}
+
+
+def build_team_radio_fig(clips_df: pd.DataFrame | None, events: list[dict] | None = None,
+                         labels: dict | None = None, colours: dict | None = None) -> go.Figure | None:
+    """
+    One row per driver, one marker per radio clip on a lap axis, with dashed lines
+    where a Safety Car, VSC or red flag began. Returns None without clips.
+
+    `clips_df` comes from _build_team_radio; its `no` column numbers the players below.
+    """
+    if clips_df is None or clips_df.empty:
+        return None
+    labels, colours = labels or {}, colours or {}
+    fig = go.Figure()
+    drivers = list(dict.fromkeys(clips_df["Driver"]))   # in order of first clip
+    for drv in drivers:
+        d = clips_df[clips_df["Driver"] == drv]
+        fig.add_trace(go.Scatter(
+            x=d["x"], y=[labels.get(drv, drv)] * len(d), mode="markers", showlegend=False,
+            marker=dict(size=13, color=colours.get(drv, "#FF8700"), line=dict(width=1, color="rgba(128,128,128,0.9)")),
+            customdata=np.column_stack([d["no"], d["label"], d["utc"].dt.strftime("%H:%M:%S"),
+                                        [f"<br>{c}" if c else "" for c in d["context"]]]),
+            hovertemplate="<b>Clip %{customdata[0]} · %{y}</b><br>%{customdata[1]} · %{customdata[2]} UTC%{customdata[3]}<extra></extra>",
+        ))
+    # Start 3 laps early so an SC / VSC that led to the first clip (up to 180 s
+    # before it) is on screen, and end 1 lap late so no marker is cut off
+    lo, hi = max(float(clips_df["x"].min()) - 3, 0.0), float(clips_df["x"].max()) + 1
+    last_x, level = None, 0
+    for e in events or []:
+        if not lo <= e["x"] <= hi:
+            continue
+        # Stack the labels of events that sit close together so they stay readable
+        level = (level + 1) % 3 if last_x is not None and e["x"] - last_x < (hi - lo) * 0.06 else 0
+        last_x = e["x"]
+        col = _RADIO_EVENT_COLOURS.get(e["kind"], "#888888")
+        fig.add_vline(x=e["x"], line=dict(color=col, width=1.5, dash="dash"), layer="below")
+        fig.add_annotation(x=e["x"], y=1, yref="paper", yanchor="bottom", yshift=level * 13, showarrow=False,
+                           text=_RADIO_EVENT_SHORT.get(e["kind"], e["kind"]), font=dict(size=10, color=col))
+    grid = "rgba(128,128,128,0.18)"
+    fig.update_xaxes(title_text="Lap", range=[lo, hi], gridcolor=grid, zeroline=False)
+    fig.update_yaxes(gridcolor=grid, autorange="reversed", type="category")
+    fig.update_layout(height=150 + 34 * len(drivers), margin=dict(l=20, r=20, t=50, b=45),
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", hovermode="closest")
+    return fig
