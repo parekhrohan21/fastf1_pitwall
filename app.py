@@ -32,10 +32,10 @@ mechanisms keep reruns fast (#203):
 - ``@st.cache_data(ttl=3600)`` builders in ``loader.py`` are keyed on ``sess_key``
   (``"{year}_{gp}_{session}"``) plus plain ``pd.DataFrame`` lap snapshots, so each
   section's statistics are computed once per session.
-- ``@st.fragment`` wraps six interactive heavy sections (``_frag_brag_video``,
+- ``@st.fragment`` wraps seven interactive heavy sections (``_frag_brag_video``,
   ``_frag_weekend_progression``, ``_frag_teammate_battle``, ``_frag_grid_heatmap``,
-  ``_frag_race_control``, ``_frag_track_map``) so widget clicks inside them rerun
-  only that fragment instead of all 29 sections.
+  ``_frag_race_control``, ``_frag_team_radio``, ``_frag_track_map``) so widget clicks inside them rerun
+  only that fragment instead of all 30 sections.
 
 Render flow
 -----------
@@ -68,6 +68,7 @@ Render flow
                             progression fragment (#156), ideal lap (#205), teammate
                             battle fragment (#152), grid heatmap fragment (#85),
                             gap to leader (#206), race control fragment (#118),
+                            team radio fragment (#211),
                             race position (#207), track map fragment, and
                             championship standings & official classification.
 11. PDF export & footer     sidebar debrief PDF exporter bundling ``_export_figs``.
@@ -225,6 +226,7 @@ from src.ui.components import (
     _render_grid_heatmap_section,      # renders 3-20 driver Sector Split, Lap Pace & Top Speed Plotly heatmaps (#85)
     _render_gap_to_leader_section,     # renders Lap-by-Lap Gap to Leader chart with flag shading & final/peak gap cards (#206)
     _render_position_section,          # renders inverted-Y Race Position chart (P1 at top) across all laps (#207)
+    _render_team_radio_section,        # renders Team Radio timeline by lap, SC/VSC/red flag lines & audio players (#211)
     render_maps_block,                 # renders 5-tab Track Map suite (Speed/Dominance, Inputs, Replay, Corner, Traction)
     _render_weekend_progression_section,# renders FP1->Race Weekend Progression chart, mileage & tyre allocation matrix (#156)
     _render_dirty_air_section,         # renders Clean Air vs Dirty Air traffic-zone pace chart & overtaking rate (#157)
@@ -1817,6 +1819,31 @@ def _frag_race_control():
 _frag_race_control()
 
 
+# ── Team Radio ────────────────────────────────────────────────────────────────
+# Broadcast radio clips on a lap axis, with a player for each (#211). A fragment,
+# so changing a filter does not rerun the rest of the page.
+@st.fragment
+def _frag_team_radio():
+    """Fragment wrapper for _render_team_radio_section (#211).
+
+    Shows one tab per session in session-compare mode; otherwise one timeline
+    that starts on the selected driver(s).
+    """
+    st.markdown("<div class='section-title'>📻 Team Radio</div>", unsafe_allow_html=True)
+    if sess2 is not None:
+        tab_r1, tab_r2 = st.tabs([f"Session 1 ({year1})", f"Session 2 ({year2})"])
+        # The prefixes keep widget keys unique if both sessions are the same one
+        with tab_r1:
+            _render_team_radio_section(f"s1_{sess_key}", sess, _all_laps1, [driver1], _fmt_driver1)
+        with tab_r2:
+            _render_team_radio_section(f"s2_{sess_key2}", sess2, _all_laps2, [driver2], _fmt_driver2)
+    else:
+        _render_team_radio_section(sess_key, sess, _all_laps1,
+                                   [driver1] + ([driver2] if compare and driver2 else []), _fmt_driver1)
+
+_frag_team_radio()
+
+
 # ── Race Position Chart ───────────────────────────────────────────────────────
 # Running order lap by lap.
 st.markdown("<div class='section-title'>Race Position</div>", unsafe_allow_html=True)
@@ -1839,7 +1866,7 @@ else:
 
 # ── Track Map ─────────────────────────────────────────────────────────────────
 # CHANGE (#203): Isolate Track Map tabs, corner selectors & race replay inside
-# @st.fragment so map interactions never rerun the full 29-section page.
+# @st.fragment so map interactions never rerun the full 30-section page.
 @st.fragment
 def _frag_track_map():
     """Fragment wrapper for render_maps_block (#4, #6, #78, #80, #136, #155, #203).
