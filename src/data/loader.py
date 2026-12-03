@@ -25,6 +25,7 @@ Architecture & Guardrails:
 """
 
 import os
+import re
 import io
 import json
 import time
@@ -40,7 +41,7 @@ import logging
 import threading
 from dataclasses import dataclass
 from datetime import datetime
-from urllib.parse import urlsplit, urlencode
+from urllib.parse import urlsplit, urlencode, quote
 from curl_cffi import requests as curl_requests
 from src.ui.styles import TEAM_COLOURS, COMPOUND_COLOURS, TRACK_STATUS_MAP
 
@@ -8927,3 +8928,262 @@ def _build_launch_analysis_data(
         },
     }
 
+
+
+# ── Team Radio Timeline (#211) ────────────────────────────────────────────────
+# OpenF1's team_radio feed lists every broadcast radio clip of a session: car
+# number, a UTC `date` and the URL of an MP3 on F1's public static server.
+#
+# When was the clip recorded? `date` usually trails the recording: the MP3's file
+# name carries its own local clock time, typically 10-60 s earlier, which is
+# enough to put a clip on the wrong lap. The file name is not always right
+# either: some clips are stamped minutes *after* `date`. So the file-name time is
+# used only when it is 0 to RADIO_MAX_LAG_S before `date`; otherwise `date` is
+# kept. (Measured on seven 2023-2026 races.)
+#
+# Which lap? Each clip is placed on its own driver's laps using lap start times.
+RADIO_FIRST_YEAR = 2023         # OpenF1 has no team radio before this season
+RADIO_MAX_LAG_S = 120.0         # largest believable gap between recording and `date`
+RADIO_CONTEXT_S = 180.0         # a clip this soon after an SC / VSC / red flag is tagged with it
+RADIO_SETTLED_H = 6.0           # only cache on disk once the session is this many hours old
+RADIO_TZ_STEP_S = 1800          # time zones differ from UTC by multiples of 30 minutes
+RADIO_FALLBACK_LAP_S = 120.0    # assumed length of a final lap with no lap time
+
+
+def _utc_naive(value) -> pd.Timestamp:
+    """Convert a date string / Timestamp to a timezone-free UTC Timestamp (NaT if unreadable)."""
+    ts = pd.to_datetime(value, utc=True, errors="coerce")
+    return pd.NaT if pd.isna(ts) else ts.tz_localize(None)
+
+
+def _radio_recording_times(clips: list[dict]) -> list[pd.Timestamp]:
+    """Best estimate of when each clip was recorded (UTC, NaT if it has no usable date)."""
+    dates, stamps = [], []
+    for c in clips:
+        dates.append(_utc_naive(c.get("date")))
+        # e.g. ".../VER_3_20260705_150051.mp3" -> 2026-07-05 15:00:51 local time
+        m = re.search(r"_(\d{8})_(\d{6})\.mp3$", str(c.get("recording_url") or ""))
+        stamps.append(pd.to_datetime("".join(m.groups()), format="%Y%m%d%H%M%S", errors="coerce") if m else pd.NaT)
+
+    gaps = [(d - s).total_seconds() for d, s in zip(dates, stamps) if pd.notna(d) and pd.notna(s)]
+    if not gaps:
+        return dates
+    # The file name is in local time. The typical gap, rounded to a whole time
+    # zone step, is the offset from UTC; what is left over is the publishing lag.
+    offset_s = round(float(np.median(gaps)) / RADIO_TZ_STEP_S) * RADIO_TZ_STEP_S
+    out = []
+    for d, s in zip(dates, stamps):
+        if pd.notna(d) and pd.notna(s):
+            rec = s + pd.Timedelta(seconds=offset_s)
+            if 0.0 <= (d - rec).total_seconds() <= RADIO_MAX_LAG_S:
+                d = rec
+        out.append(d)
+    return out
+
+
+def _driver_lap_windows(laps_df: pd.DataFrame | None, driver: str, t0_utc=None) -> pd.DataFrame | None:
+    """One driver's laps as UTC [start, end] windows, sorted by start; None if no lap has a start time."""
+    if laps_df is None or laps_df.empty or not {"Driver", "LapNumber"} <= set(laps_df.columns):
+        return None
+    d = laps_df[laps_df["Driver"].astype(str) == str(driver)]
+    if d.empty:
+        return None
+    start = pd.Series(pd.NaT, index=d.index, dtype="datetime64[ns]")
+    if "LapStartDate" in d.columns:
+        start = pd.to_datetime(d["LapStartDate"], utc=True, errors="coerce").dt.tz_localize(None).astype("datetime64[ns]")
+    # Lap clock + session start fills laps without a calendar start time
+    t0 = _utc_naive(t0_utc) if t0_utc is not None else pd.NaT
+    if pd.notna(t0) and "LapStartTime" in d.columns:
+        start = start.fillna(t0 + pd.to_timedelta(d["LapStartTime"], errors="coerce"))
+    dur = pd.to_timedelta(d["LapTime"], errors="coerce") if "LapTime" in d.columns else pd.Series(pd.NaT, index=d.index)
+    win = pd.DataFrame({"lap": pd.to_numeric(d["LapNumber"], errors="coerce"), "start": start, "dur": dur})
+    win = win.dropna(subset=["lap", "start"]).sort_values(["start", "lap"]).reset_index(drop=True)
+    if win.empty:
+        return None
+    # A lap runs until the next one starts; the last one lasts its own lap time
+    win["end"] = win["start"].shift(-1).fillna(win["start"] + win["dur"].fillna(pd.Timedelta(seconds=RADIO_FALLBACK_LAP_S)))
+    return win
+
+
+def _map_utc_to_lap(windows: pd.DataFrame | None, when) -> dict | None:
+    """
+    Place a UTC moment on a driver's laps.
+
+    Returns `lap` (nearest lap), `phase` ("pre", "lap" or "post"), `x` (lap plus the
+    fraction of it completed, e.g. 23.5 = halfway round lap 23) and `label`.
+    """
+    when = _utc_naive(when)
+    if windows is None or windows.empty or pd.isna(when):
+        return None
+    first, last = windows.iloc[0], windows.iloc[-1]
+    if when < first["start"]:
+        n = int(first["lap"])
+        return {"lap": n, "phase": "pre", "x": n - 0.5, "label": f"Before lap {n}"}
+    if when > last["end"]:
+        n = int(last["lap"])
+        return {"lap": n, "phase": "post", "x": n + 1.5, "label": f"After lap {n}"}
+    i = int((windows["start"] <= when).sum()) - 1
+    row = windows.iloc[i]
+    span = max((row["end"] - row["start"]).total_seconds(), 1.0)
+    frac = min(max((when - row["start"]).total_seconds() / span, 0.0), 0.999)
+    n = int(row["lap"])
+    return {"lap": n, "phase": "lap", "x": n + frac, "label": f"Lap {n}"}
+
+
+def _radio_event_kind(message: str, flag: str = "") -> str | None:
+    """
+    Name the race control events worth showing beside radio: the start of a Safety
+    Car, Virtual Safety Car or red flag, else None.
+
+    Separate from _build_race_control_messages because that classifier also counts
+    endings, and does not recognise the short 2026 wording "VSC DEPLOYED".
+    """
+    msg, flg = str(message or "").upper().strip(), str(flag or "").upper().strip()
+    if flg == "RED" or msg.startswith("RED FLAG"):
+        return "RED FLAG"
+    if "DEPLOYED" not in msg:
+        return None
+    if msg.startswith(("VSC", "VIRTUAL SAFETY CAR")):
+        return "VIRTUAL SAFETY CAR"
+    if msg.startswith("SAFETY CAR"):
+        return "SAFETY CAR"
+    return None
+
+
+def _radio_events(rc_df: pd.DataFrame | None, windows: pd.DataFrame | None, t0_utc=None) -> list[dict]:
+    """
+    SC / VSC / red flag starts in time order, placed on one driver's laps.
+
+    `Time` is a UTC timestamp in FastF1 sessions and time since t0_utc in free-API ones.
+    """
+    if rc_df is None or rc_df.empty or "Time" not in rc_df.columns:
+        return []
+    t0 = _utc_naive(t0_utc) if t0_utc is not None else pd.NaT
+    events = []
+    for _, r in rc_df.iterrows():
+        kind = _radio_event_kind(r.get("Message", ""), r.get("Flag", ""))
+        t = r["Time"]
+        if kind is None or pd.isna(t):
+            continue
+        utc = t0 + t if isinstance(t, pd.Timedelta) else _utc_naive(t)
+        pos = _map_utc_to_lap(windows, utc)
+        if pos:
+            events.append({"kind": kind, "utc": utc, **pos})
+    return sorted(events, key=lambda e: e["utc"])
+
+
+def _build_team_radio(clips, laps_df: pd.DataFrame | None, rc_df: pd.DataFrame | None = None,
+                      t0_utc=None, ref_driver: str | None = None) -> dict:
+    """
+    Turn raw OpenF1 clips into timeline data.
+
+    Returns {"clips": DataFrame (Driver, utc, lap, phase, x, label, url, context),
+    "events": list}. Both are empty when there is nothing to show. Events are placed
+    on `ref_driver`'s laps.
+    """
+    cols = ["Driver", "utc", "lap", "phase", "x", "label", "url", "context"]
+    empty = {"clips": pd.DataFrame(columns=cols), "events": []}
+    if not isinstance(clips, list) or laps_df is None or laps_df.empty:
+        return empty
+    if not {"Driver", "DriverNumber"} <= set(laps_df.columns):
+        return empty
+    num_to_drv = {str(n).strip(): str(d) for n, d in
+                  laps_df[["DriverNumber", "Driver"]].dropna().drop_duplicates().itertuples(index=False)}
+
+    # Accept only links to F1's own server (the browser will load them), once each
+    seen, usable = set(), []
+    for c in clips:
+        url = str(c.get("recording_url") or "") if isinstance(c, dict) else ""
+        if not url.startswith("https://livetiming.formula1.com/") or url in seen:
+            continue
+        if str(c.get("driver_number")).strip() in num_to_drv:
+            seen.add(url)
+            usable.append(c)
+
+    windows: dict[str, pd.DataFrame | None] = {}
+
+    def _win(drv):
+        if drv not in windows:
+            windows[drv] = _driver_lap_windows(laps_df, drv, t0_utc)
+        return windows[drv]
+
+    rows = []
+    ref_events = _radio_events(rc_df, _win(ref_driver), t0_utc) if ref_driver else []
+    for c, utc in zip(usable, _radio_recording_times(usable)):
+        drv = num_to_drv[str(c["driver_number"]).strip()]
+        pos = _map_utc_to_lap(_win(drv), utc)
+        if pos is None:
+            continue
+        # The latest SC / VSC / red flag just before the clip gives it context
+        ctx = ""
+        for e in ref_events:
+            ago = (utc - e["utc"]).total_seconds()
+            if 0.0 <= ago <= RADIO_CONTEXT_S:
+                ctx = f"{ago:.0f} s after {e['kind']}"
+        # Race names can hold accents ("São_Paulo"); the player needs a plain-ASCII URL
+        rows.append({"Driver": drv, "utc": utc, **pos,
+                     "url": quote(c["recording_url"], safe=":/%"), "context": ctx})
+    if not rows:
+        return {**empty, "events": ref_events}
+    df = pd.DataFrame(rows)[cols].sort_values("utc").reset_index(drop=True)
+    return {"clips": df, "events": ref_events}
+
+
+def _resolve_radio_session_key(_sess_obj) -> int | None:
+    """OpenF1 session key of a loaded session; FastF1 sessions are matched by start time (within 3 h)."""
+    key = getattr(_sess_obj, "session_key", None)
+    if key:
+        return int(key)
+    start = _utc_naive(getattr(_sess_obj, "date", None))
+    if pd.isna(start) or start.year < RADIO_FIRST_YEAR:
+        return None
+    sessions = _free_api_get_json(f"{_OPENF1_BASE}/sessions?year={start.year}")
+    best, best_gap = None, 3 * 3600.0
+    for s in sessions if isinstance(sessions, list) else []:
+        s_start = _utc_naive(s.get("date_start"))
+        if pd.isna(s_start) or not s.get("session_key"):
+            continue
+        gap = abs((s_start - start).total_seconds())
+        if gap < best_gap:
+            best, best_gap = int(s["session_key"]), gap
+    return best
+
+
+@st.cache_data(show_spinner=False, ttl=600)
+def _fetch_team_radio(sess_k: str, _sess_obj) -> list[dict]:
+    """
+    Raw OpenF1 clips for a session; [] when there are none or the feed is unreachable.
+
+    Saved to disk only once the session is RADIO_SETTLED_H old, so a list fetched
+    mid-race is never frozen. The 10-minute memory cache covers the rest.
+    """
+    try:
+        key = _resolve_radio_session_key(_sess_obj)
+        if key is None:
+            return []
+        start = _utc_naive(getattr(_sess_obj, "date", None))
+        if pd.isna(start):
+            start = _utc_naive(getattr(_sess_obj, "t0_utc", None))
+        now = pd.Timestamp.now(tz="UTC").tz_localize(None)
+        settled = pd.notna(start) and (now - start).total_seconds() > RADIO_SETTLED_H * 3600
+        data = _free_api_get_json(f"{_OPENF1_BASE}/team_radio?session_key={key}", use_cache=bool(settled))
+        return data if isinstance(data, list) else []
+    except Exception as exc:
+        logging.debug(f"Team radio fetch failed for {sess_k}: {exc}")
+        return []
+
+
+def _load_team_radio(sess_k: str, sess_obj, laps_df: pd.DataFrame, ref_driver: str) -> dict:
+    """Fetch a session's clips and build its timeline data (see _build_team_radio)."""
+    t0 = getattr(sess_obj, "t0_utc", None)
+    if t0 is None:
+        try:
+            t0 = sess_obj.t0_date      # FastF1 raises if the session has no timing data
+        except Exception:
+            t0 = None
+    try:
+        rc = sess_obj.race_control_messages
+        rc_df = pd.DataFrame(rc) if rc is not None else None
+    except Exception:
+        rc_df = None
+    return _build_team_radio(_fetch_team_radio(sess_k, sess_obj), laps_df, rc_df, t0, ref_driver)
