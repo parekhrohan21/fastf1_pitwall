@@ -38,7 +38,7 @@ from src.data.loader import (
     _calculate_speed_trap_metrics, _build_teammate_battle_data, _build_strategy_simulation,
     DNA_AXES, _calculate_driving_style_dna,
     _build_corner_geometry_cached, _compare_corner_lines, _build_microsector_delta_cached,
-    _build_launch_analysis_data
+    _build_launch_analysis_data, _load_team_radio
 )
 from src.charts.plotly import (
     _lap_history_fig, _fuel_pace_fig, _stint_fig, _gap_chart_fig,
@@ -50,7 +50,7 @@ from src.charts.plotly import (
     build_pit_loss_fig, build_weekend_progression_fig, build_dirty_air_fig,
     build_latent_space_projection_fig, build_strategy_timeline_fig, build_deg_matrix_fig,
     build_driving_style_dna_fig, build_corner_geometry_fig, build_microsector_streamgraph_fig,
-    build_launch_analysis_fig
+    build_launch_analysis_fig, build_team_radio_fig
 )
 # CHANGE (#203): Defer importing src.charts.video (Pillow / imageio) until _render_brag_video_section runs.
 
@@ -4547,3 +4547,66 @@ def _render_launch_analysis_section(
             )
             st.markdown(table_html, unsafe_allow_html=True)
 
+
+
+# CHANGE (#211): team radio timeline, filters and audio players.
+RADIO_PAGE_SIZE = 8   # players per page; every player makes the browser open an audio file
+
+
+def _render_team_radio_section(sess_k: str, sess_obj, laps_df: pd.DataFrame,
+                               highlight_drivers: list, fmt_func=None) -> None:
+    """Render radio clips on a lap axis beside SC / VSC / red flag starts, with a player per clip (#211)."""
+    ref = next((d for d in highlight_drivers if d), None)
+    data = _load_team_radio(sess_k, sess_obj, laps_df, ref)
+    clips, events = data["clips"], data["events"]
+    if clips.empty:
+        st.info("ℹ️ No team radio clips are available for this session. Clips start in 2023, many practice "
+                "and qualifying sessions have none, and the feed can be closed while a session is live.")
+        return
+
+    fmt = fmt_func if callable(fmt_func) else str
+    drivers = sorted(clips["Driver"].unique().tolist())
+    # Start on the selected drivers; if none of them has a clip, show everyone
+    picked = [d for d in highlight_drivers if d in drivers]
+    col_d, col_l = st.columns([2, 1])
+    with col_d:
+        # The key includes the selection so changing Driver 1/2 resets the filter
+        chosen = st.multiselect("Drivers", drivers, default=picked or drivers, format_func=fmt,
+                                key=f"radio_drv_{sess_k}_{'_'.join(map(str, highlight_drivers))}")
+    lap_lo, lap_hi = int(clips["lap"].min()), int(clips["lap"].max())
+    lap_range = (lap_lo, lap_hi)
+    with col_l:
+        if lap_lo < lap_hi:   # a slider needs two different ends
+            lap_range = st.slider("Lap range", lap_lo, lap_hi, (lap_lo, lap_hi), key=f"radio_laps_{sess_k}")
+    if highlight_drivers and not picked:
+        st.caption("The selected driver has no clips in this session, so all drivers are shown.")
+
+    view = clips[clips["Driver"].isin(chosen) & clips["lap"].between(*lap_range)].reset_index(drop=True)
+    if view.empty:
+        st.info("ℹ️ No clips match these filters. Add a driver or widen the lap range.")
+        return
+    view["no"] = range(1, len(view) + 1)   # number shown on both the chart and the player
+
+    colours = {d: driver_colour(sess_obj, d) for d in view["Driver"].unique()}
+    fig = build_team_radio_fig(view, events, {d: fmt(d) for d in colours}, colours)
+    st.plotly_chart(fig, width="stretch", key=f"team_radio_{sess_k}", config={"displayModeBar": False})
+
+    page = 1
+    n_pages = -(-len(view) // RADIO_PAGE_SIZE)   # rounded up
+    if n_pages > 1:
+        page = st.selectbox("Clips page", range(1, n_pages + 1), key=f"radio_page_{sess_k}_{n_pages}",
+                            format_func=lambda p: f"Clips {(p - 1) * RADIO_PAGE_SIZE + 1}–{min(p * RADIO_PAGE_SIZE, len(view))} of {len(view)}")
+    cols = st.columns(2)
+    for i, row in enumerate(view.iloc[(page - 1) * RADIO_PAGE_SIZE: page * RADIO_PAGE_SIZE].itertuples()):
+        ctx = f" · <b>{row.context}</b>" if row.context else ""
+        with cols[i % 2]:
+            st.markdown(
+                f"<div style='border-left:4px solid {colours[row.Driver]}; padding:2px 0 2px 10px; margin-top:6px;'>"
+                f"<b>{row.no}. {fmt(row.Driver)}</b> · {row.label}"
+                f"<div style='font-size:12px; opacity:0.75;'>{row.utc:%H:%M:%S} UTC{ctx}</div></div>",
+                unsafe_allow_html=True,
+            )
+            st.audio(row.url, format="audio/mpeg")   # the browser streams it straight from F1's server
+    note = f" Safety Car, VSC and red flag lines are placed on {fmt(ref)}'s laps." if ref and events else ""
+    st.caption("Clips are the ones F1 chose to broadcast, not every message. Lap numbers are estimated from each "
+               f"clip's time stamp and can be one lap out near the line.{note}")
