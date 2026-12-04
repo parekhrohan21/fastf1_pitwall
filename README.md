@@ -232,9 +232,10 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 27. **Brag Video**: Below the Speed Trap section, choose a highlight mode, aspect ratio, resolution, frame rate and playback speed, then click **Generate Brag Video**. Preview it, download it, and open **Latent Space Manifold inspector** for the 3D PCA trajectory.
 28. **Clean Air vs Dirty Air Impact**: In Race and Sprint sessions, review the traffic section for your selected driver(s): Clean Air %, Time Lost in Traffic, Dirty Air Deficit, Overtaking Success rate and the zone-coloured pace chart.
 29. **Weekend Progression Tracker**: Below the Speed Trap section, click **Load weekend progression** to load every session of the loaded Grand Prix for Driver 1 and review pace evolution, mileage, practice-to-qualifying improvement and tyre usage.
-30. **Official Classification & Championship Standings**: Review complete official session classifications and seasonal drivers' and constructors' championship standings.
-31. **Real-Time Live Timing Mode**: Toggle live timing in the sidebar during active race weekends to record WebSocket packets and stream live timing.
-32. **Post-Race Debrief PDF Exporter**: Click **Generate PDF Report** in the sidebar to export a broadcast-quality printable PDF debrief.
+30. **📻 Team Radio**: Below the Race Control Feed, play the radio clips F1 broadcast (2023 onwards). Each dot on the timeline is a clip on the lap it was recorded; dashed lines mark where a Safety Car, VSC or red flag began. Pick drivers and a lap range, then use the numbered players (eight per page). It starts on your selected driver(s), or on everyone if they have no clips.
+31. **Official Classification & Championship Standings**: Review complete official session classifications and seasonal drivers' and constructors' championship standings.
+32. **Real-Time Live Timing Mode**: Toggle live timing in the sidebar during active race weekends to record WebSocket packets and stream live timing.
+33. **Post-Race Debrief PDF Exporter**: Click **Generate PDF Report** in the sidebar to export a broadcast-quality printable PDF debrief.
 
 ---
 
