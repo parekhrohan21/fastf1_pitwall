@@ -1,4 +1,6 @@
 """Regression tests for Issue #204 (umbrella) and sub-issues #205-#210."""
+from pathlib import Path
+
 import pandas as pd
 import plotly.graph_objects as go
 
@@ -59,7 +61,8 @@ def test_get_telemetry_cached_isolates_lap_and_session(monkeypatch):
     assert float(t3["Speed"].iloc[0]) == 310.0
 
     # In single-session Compare Mode sess_key2 is None, so app.py must fall back to sess_key.
-    with open("/Users/rohanparekh/gitcommit/fastf1_pitwall/app.py", "r", encoding="utf-8") as f:
+    # Locate app.py relative to this file so the test also runs on CI, not just one machine
+    with open(Path(__file__).resolve().parent.parent / "app.py", "r", encoding="utf-8") as f:
         app_src = f.read()
     assert "get_telemetry_cached(driver2, lap2, sess_key2 or sess_key)" in app_src
 
