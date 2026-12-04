@@ -244,24 +244,25 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 ```
 fastf1_pitwall/
 ├── app.py                      # Main Streamlit entry point, 75+ function import index, laps-first + lazy-telemetry
-│                               # 11-stage render pipeline & 6 documented @st.fragment wrappers
+│                               # 11-stage render pipeline & 7 documented @st.fragment wrappers
 ├── src/                        # Modular source package
 │   ├── data/
 │   │   └── loader.py           # 4-tier zero-auth F1 data pipeline (OpenF1, MultiViewer, Jolpica-F1 & FastF1 ./cache),
 │   │                           # @st.cache_resource session sharing, lazy ensure_session_telemetry(), proxy/TLS bypass,
 │   │                           # statistical builders, robust regression, 6-axis Driving Style DNA, corner geometry,
-│   │                           # 50 m micro-sector deltas, standing-start launch analyzer & multi-format exporters
+│   │                           # 50 m micro-sector deltas, standing-start launch analyzer, team radio clip-to-lap mapping
+│   │                           # & multi-format exporters
 │   ├── charts/
 │   │   ├── plotly.py           # Interactive Plotly figures (History, stints, strategy timelines, compound deg curves,
 │   │   │                       # maps, replays, corners, braking, traction exits, track evolution, gears, DNA & speed radars,
 │   │   │                       # corner geometry, micro-sector streamgraphs, standing-start launch telemetry, teammate matrix,
-│   │   │                       # pit loss, weekend progression, dirty air, latent space)
+│   │   │                       # pit loss, weekend progression, dirty air, latent space, team radio timeline)
 │   │   ├── matplotlib.py       # Static Matplotlib telemetry charts & dynamic channel filtering (lazy-imported)
 │   │   └── video.py            # Pillow brag-video frame renderer + MP4 / GIF encoding (lazy-imported)
 │   └── ui/
 │       ├── styles.py           # CSS design system, team/compound constants, PWA manifest & dark/light toggler
 │       └── components.py       # Reusable UI sections, KPI metric cards, map tabs, strategy simulator, driving style DNA,
-│                               # corner geometry, micro-sector delta, standing-start launch leaderboard, teammate matrix,
+│                               # corner geometry, micro-sector delta, standing-start launch leaderboard, team radio players, teammate matrix,
 │                               # pit loss breakdown, weekend progression, dirty air, brag video, traction & export panels
 ├── tests/                      # Automated Pytest suite (256 tests across 30 dedicated modules)
 │   ├── test_chart_fixes_204.py         # Regression tests for #204/#205-#210 (imports, chart keys, tel cache, weather fallback)
