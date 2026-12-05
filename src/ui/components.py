@@ -4556,6 +4556,7 @@ RADIO_PAGE_SIZE = 8   # players per page; every player makes the browser open an
 def _render_team_radio_section(sess_k: str, sess_obj, laps_df: pd.DataFrame,
                                highlight_drivers: list, fmt_func=None) -> None:
     """Render radio clips on a lap axis beside SC / VSC / red flag starts, with a player per clip (#211)."""
+    # 1. Load cached Team Radio clips and race-control flag events for this session
     ref = next((d for d in highlight_drivers if d), None)
     data = _load_team_radio(sess_k, sess_obj, laps_df, ref)
     clips, events = data["clips"], data["events"]
@@ -4564,9 +4565,9 @@ def _render_team_radio_section(sess_k: str, sess_obj, laps_df: pd.DataFrame,
                 "and qualifying sessions have none, and the feed can be closed while a session is live.")
         return
 
+    # 2. Build driver multiselect + lap-range slider (defaults to selected drivers, or everyone if silent)
     fmt = fmt_func if callable(fmt_func) else str
     drivers = sorted(clips["Driver"].unique().tolist())
-    # Start on the selected drivers; if none of them has a clip, show everyone
     picked = [d for d in highlight_drivers if d in drivers]
     col_d, col_l = st.columns([2, 1])
     with col_d:
@@ -4581,6 +4582,7 @@ def _render_team_radio_section(sess_k: str, sess_obj, laps_df: pd.DataFrame,
     if highlight_drivers and not picked:
         st.caption("The selected driver has no clips in this session, so all drivers are shown.")
 
+    # 3. Filter clips, number them sequentially to match the chart tooltips, and plot the timeline
     view = clips[clips["Driver"].isin(chosen) & clips["lap"].between(*lap_range)].reset_index(drop=True)
     if view.empty:
         st.info("ℹ️ No clips match these filters. Add a driver or widen the lap range.")
@@ -4591,8 +4593,9 @@ def _render_team_radio_section(sess_k: str, sess_obj, laps_df: pd.DataFrame,
     fig = build_team_radio_fig(view, events, {d: fmt(d) for d in colours}, colours)
     st.plotly_chart(fig, width="stretch", key=f"team_radio_{sess_k}", config={"displayModeBar": False})
 
+    # 4. Paginate audio players (8 per page) so browsers do not open dozens of MP3 streams at once
     page = 1
-    n_pages = -(-len(view) // RADIO_PAGE_SIZE)   # rounded up
+    n_pages = -(-len(view) // RADIO_PAGE_SIZE)   # integer ceiling division
     if n_pages > 1:
         page = st.selectbox("Clips page", range(1, n_pages + 1), key=f"radio_page_{sess_k}_{n_pages}",
                             format_func=lambda p: f"Clips {(p - 1) * RADIO_PAGE_SIZE + 1}–{min(p * RADIO_PAGE_SIZE, len(view))} of {len(view)}")

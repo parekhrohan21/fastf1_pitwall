@@ -3649,6 +3649,7 @@ def build_team_radio_fig(clips_df: pd.DataFrame | None, events: list[dict] | Non
         return None
     labels, colours = labels or {}, colours or {}
     fig = go.Figure()
+    # 1. Plot one horizontal swimlane per driver, ordered by first radio clip appearance
     drivers = list(dict.fromkeys(clips_df["Driver"]))   # in order of first clip
     for drv in drivers:
         d = clips_df[clips_df["Driver"] == drv]
@@ -3659,14 +3660,14 @@ def build_team_radio_fig(clips_df: pd.DataFrame | None, events: list[dict] | Non
                                         [f"<br>{c}" if c else "" for c in d["context"]]]),
             hovertemplate="<b>Clip %{customdata[0]} · %{y}</b><br>%{customdata[1]} · %{customdata[2]} UTC%{customdata[3]}<extra></extra>",
         ))
-    # Start 3 laps early so an SC / VSC that led to the first clip (up to 180 s
-    # before it) is on screen, and end 1 lap late so no marker is cut off
+    # 2. Pad x-axis 3 laps early (so triggering SC/VSC lines up to 180 s before clip 1 remain visible)
+    #    and 1 lap late so the final clip marker is never clipped at the right border
     lo, hi = max(float(clips_df["x"].min()) - 3, 0.0), float(clips_df["x"].max()) + 1
     last_x, level = None, 0
     for e in events or []:
         if not lo <= e["x"] <= hi:
             continue
-        # Stack the labels of events that sit close together so they stay readable
+        # 3. Stagger closely-spaced event badges across 3 vertical tiers so labels do not collide
         level = (level + 1) % 3 if last_x is not None and e["x"] - last_x < (hi - lo) * 0.06 else 0
         last_x = e["x"]
         col = _RADIO_EVENT_COLOURS.get(e["kind"], "#888888")

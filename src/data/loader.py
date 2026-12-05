@@ -14,7 +14,7 @@ Architecture & Guardrails:
        schedules, standings, grids, and race classifications (plus optional F1TV
        LiveTiming sign-in when `F1_USERNAME` / `F1_PASSWORD` are configured).
   2. Anti-Bot TLS Impersonation: Patches FastF1 / requests transport via `curl_cffi`
-     (`chrome120`) to avoid CloudFront / Cloudflare HTTP 403 blocks on cloud hosts.
+     (`chrome124`) to avoid CloudFront / Cloudflare HTTP 403 blocks on cloud hosts.
   3. Streamlit Caching Rules (#203 / ADR-035):
      - Unhashable session objects use `@st.cache_resource(max_entries=8)`.
      - Analytical builders use `@st.cache_data` keyed on `sess_k: str` and plain
@@ -9087,10 +9087,11 @@ def _build_team_radio(clips, laps_df: pd.DataFrame | None, rc_df: pd.DataFrame |
         return empty
     if not {"Driver", "DriverNumber"} <= set(laps_df.columns):
         return empty
+    # 1. Build a DriverNumber -> Driver abbreviation lookup so OpenF1 clip numbers match session laps
     num_to_drv = {str(n).strip(): str(d) for n, d in
                   laps_df[["DriverNumber", "Driver"]].dropna().drop_duplicates().itertuples(index=False)}
 
-    # Accept only links to F1's own server (the browser will load them), once each
+    # 2. Accept only links to F1's own server (the browser will load them), once each
     seen, usable = set(), []
     for c in clips:
         url = str(c.get("recording_url") or "") if isinstance(c, dict) else ""
@@ -9100,6 +9101,7 @@ def _build_team_radio(clips, laps_df: pd.DataFrame | None, rc_df: pd.DataFrame |
             seen.add(url)
             usable.append(c)
 
+    # 3. Lazily compute and memoise per-driver [start_utc, end_utc] lap windows
     windows: dict[str, pd.DataFrame | None] = {}
 
     def _win(drv):
@@ -9107,6 +9109,7 @@ def _build_team_radio(clips, laps_df: pd.DataFrame | None, rc_df: pd.DataFrame |
             windows[drv] = _driver_lap_windows(laps_df, drv, t0_utc)
         return windows[drv]
 
+    # 4. Map each clip's recording timestamp onto its driver's lap and attach nearby SC/VSC/red context
     rows = []
     ref_events = _radio_events(rc_df, _win(ref_driver), t0_utc) if ref_driver else []
     for c, utc in zip(usable, _radio_recording_times(usable)):
