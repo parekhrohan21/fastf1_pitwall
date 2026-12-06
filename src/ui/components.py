@@ -38,7 +38,8 @@ from src.data.loader import (
     _calculate_speed_trap_metrics, _build_teammate_battle_data, _build_strategy_simulation,
     DNA_AXES, _calculate_driving_style_dna,
     _build_corner_geometry_cached, _compare_corner_lines, _build_microsector_delta_cached,
-    _build_launch_analysis_data, _load_team_radio
+    _build_launch_analysis_data, _load_team_radio,
+    _load_overtakes, _overtake_tables
 )
 from src.charts.plotly import (
     _lap_history_fig, _fuel_pace_fig, _stint_fig, _gap_chart_fig,
@@ -50,7 +51,8 @@ from src.charts.plotly import (
     build_pit_loss_fig, build_weekend_progression_fig, build_dirty_air_fig,
     build_latent_space_projection_fig, build_strategy_timeline_fig, build_deg_matrix_fig,
     build_driving_style_dna_fig, build_corner_geometry_fig, build_microsector_streamgraph_fig,
-    build_launch_analysis_fig, build_team_radio_fig
+    build_launch_analysis_fig, build_team_radio_fig,
+    build_overtake_map_fig, build_overtake_hotspots_fig
 )
 # CHANGE (#203): Defer importing src.charts.video (Pillow / imageio) until _render_brag_video_section runs.
 
@@ -4613,3 +4615,123 @@ def _render_team_radio_section(sess_k: str, sess_obj, laps_df: pd.DataFrame,
     note = f" Safety Car, VSC and red flag lines are placed on {fmt(ref)}'s laps." if ref and events else ""
     st.caption("Clips are the ones F1 chose to broadcast, not every message. Lap numbers are estimated from each "
                f"clip's time stamp and can be one lap out near the line.{note}")
+
+
+# CHANGE (#212): official overtake map, corner hotspots, per-driver tally and cross-check.
+def _render_overtakes_section(sess_k: str, sess_obj, laps_df: pd.DataFrame, session_type: str = "",
+                              highlight_drivers: list | None = None, fmt_func=None) -> None:
+    """Render OpenF1's official overtakes on the circuit map, by corner and by driver (Race / Sprint only)."""
+    code = str(session_type).upper()
+    if code not in {"R", "S", "RACE", "SPRINT"}:
+        st.info("ℹ️ The official overtake log covers Races and Sprints only.")
+        return
+    fmt = fmt_func if callable(fmt_func) else str
+    highlight = [d for d in (highlight_drivers or []) if d]
+
+    # Reference lap for the circuit outline and distances: the session's fastest lap
+    ref_tel, ref_id, corners_df = None, "none", None
+    try:
+        fl = sess_obj.laps.pick_fastest()
+        ref_tel = pd.DataFrame(fl.get_telemetry())
+        ref_id = f"{fl['Driver']}_{int(fl['LapNumber'])}"
+    except Exception:
+        ref_tel = None
+    try:
+        c = sess_obj.get_circuit_info().corners
+        corners_df = pd.DataFrame(c) if c is not None else None
+    except Exception:
+        corners_df = None
+    data = _load_overtakes(f"{sess_k}|{ref_id}", sess_obj, laps_df, ref_tel, corners_df)
+    ot = data["overtakes"]
+    if ot.empty:
+        st.info("ℹ️ No official overtake data for this session. OpenF1 publishes it for 2023 onwards, "
+                "and the feed can be closed while a session is live.")
+        return
+
+    on = ot[ot["Kind"] == "On track"]
+    drs_known = on["DRS"].notna().any()
+    cards = [
+        ("On-track passes", f"{len(on)}", f"{int(on['Lap1'].sum())} on lap 1"),
+        ("Not counted", f"{len(ot) - len(on)}",
+         f"{int((ot['Kind'] == 'Pit stop').sum())} pit stop · {int((ot['Kind'] == 'Retirement').sum())} retiring car"),
+        ("After SC restarts", f"{int(on['Restart'].sum())}", "on the restart lap or the next one"),
+        ("With DRS open", f"{int((on['DRS'] == True).sum())}" if drs_known else "—",  # noqa: E712 (column holds None)
+         "DRS open in the 3 s before the pass" if drs_known else "no DRS data (none in 2026, or no car data)"),
+    ]
+    for col, (title, value, sub) in zip(st.columns(4), cards):
+        col.markdown(
+            f"<div class='metric-card' style='margin-bottom:14px;'><div class='metric-label'>{title}</div>"
+            f"<div class='metric-value' style='font-size: clamp(16px, 2vw, 22px);'>{value}</div>"
+            f"<div style='font-size:11px; opacity:0.7; margin-top:2px;'>{sub}</div></div>",
+            unsafe_allow_html=True,
+        )
+
+    # Filters for the map and corner ranking
+    attackers = sorted(on["Attacker"].unique().tolist())
+    col_d, col_l = st.columns([2, 1])
+    with col_d:
+        # Empty means everyone, so the box does not start with 20 tags in it
+        chosen = st.multiselect("Passes made by", attackers, default=[], format_func=fmt,
+                                placeholder="All drivers", key=f"ot_drv_{sess_k}") or attackers
+    laps_known = on["Lap"].dropna()
+    lap_range = (int(laps_known.min()), int(laps_known.max())) if not laps_known.empty else (0, 0)
+    with col_l:
+        if lap_range[0] < lap_range[1]:
+            lap_range = st.slider("Laps", lap_range[0], lap_range[1], lap_range, key=f"ot_laps_{sess_k}")
+    view = on[on["Attacker"].isin(chosen) & on["Lap"].between(*lap_range)]
+
+    colours = {d: driver_colour(sess_obj, d) for d in attackers}
+    col_map, col_hot = st.columns([3, 2])
+    with col_map:
+        fig = build_overtake_map_fig(data["trace"], view, data["corners"], {d: fmt(d) for d in colours},
+                                     colours, highlight)
+        if fig is not None:
+            st.plotly_chart(fig, width="stretch", key=f"overtake_map_{sess_k}", config={"displayModeBar": False})
+        else:
+            st.info("ℹ️ The circuit outline or the pass locations are not available, so the map cannot be drawn.")
+    with col_hot:
+        st.markdown("**Best overtaking spots**")
+        hot = _overtake_tables(view)["hotspots"] if not view.empty else None
+        hfig = build_overtake_hotspots_fig(hot)
+        if hfig is not None:
+            st.plotly_chart(hfig, width="stretch", key=f"overtake_hot_{sess_k}", config={"displayModeBar": False})
+        else:
+            st.caption("No located passes for these filters.")
+
+    # Per-driver tally (whole race, not filtered)
+    tally = data["drivers"].copy()
+    tally["Driver"] = tally["Driver"].map(fmt)
+    tally = tally.rename(columns={"Made": "Passes made", "Suffered": "Passed by", "Net": "Net on track",
+                                  "Lap1Made": "Made on lap 1", "PitSwapsGained": "Places gained in pit swaps",
+                                  "TopCorner": "Favourite corner"})
+    st.markdown("**Passes per driver** (on track only; pit-stop swaps shown separately)")
+    st.dataframe(tally, width="stretch", hide_index=True)
+
+    # Cross-check against the lap-position estimate in the Clean Air vs Dirty Air section
+    if highlight:
+        da = _build_dirty_air_analysis(sess_k, laps_df, highlight) or {"drivers": {}}
+        lines = []
+        for d in highlight:
+            res = da["drivers"].get(str(d))
+            made = int((on["Attacker"] == d).sum())
+            if res is None:
+                continue
+            est = res["overtakes"]
+            note = "matches" if est == made else ("fewer than the official log" if est < made else "more than the official log")
+            passes = "pass" if made == 1 else "passes"
+            battles = "battle" if est == 1 else "battles"
+            lines.append(f"- **{fmt(d)}**: {made} official on-track {passes}; the Clean Air vs Dirty Air section "
+                         f"counts {est} {battles} won from lap-end positions ({note}).")
+        if lines:
+            st.markdown("**Cross-check with the lap-position estimate**\n" + "\n".join(lines))
+            st.caption("The lap-position estimate only sees the order at the end of each lap, so it misses passes "
+                       "that are undone within a lap and counts at most one gain per battle.")
+
+    estimated = (on["Located"] == "Estimated").any()
+    st.caption(
+        "Source: OpenF1 overtakes. Passes are logged when cars cross a timing loop, so they cluster at the loops "
+        "and each is given the nearest official corner. "
+        + ("Positions here are estimated from lap timing (no GPS in this data source) and are usually within "
+           "about 50 m, more in wet or Safety Car laps. " if estimated else "Positions come from the car's GPS at the moment of the pass. ")
+        + "A pass is left out when either car was in the pit lane or the car passed was retiring."
+    )
