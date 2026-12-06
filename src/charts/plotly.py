@@ -3680,3 +3680,64 @@ def build_team_radio_fig(clips_df: pd.DataFrame | None, events: list[dict] | Non
     fig.update_layout(height=150 + 34 * len(drivers), margin=dict(l=20, r=20, t=50, b=45),
                       paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", hovermode="closest")
     return fig
+
+
+# ── Official Overtake Map (#212) ──────────────────────────────────────────────
+# Mid grey text stays readable on both the dark and the light theme
+_OVERTAKE_TEXT = "#8a8f98"
+
+def build_overtake_map_fig(trace: pd.DataFrame | None, overtakes: pd.DataFrame | None,
+                           corners: pd.DataFrame | None = None, labels: dict | None = None,
+                           colours: dict | None = None, highlight: list | None = None) -> go.Figure | None:
+    """
+    Circuit outline with one dot per located on-track pass, coloured by the passing
+    car. Corners with passes are labelled with their count. Passes by `highlight`
+    drivers are drawn larger. Returns None without a trace or located passes.
+    """
+    if trace is None or trace.empty or overtakes is None or overtakes.empty:
+        return None
+    ot = overtakes.dropna(subset=["X", "Y"])
+    if ot.empty:
+        return None
+    labels, colours, highlight = labels or {}, colours or {}, set(highlight or [])
+    fig = go.Figure(go.Scatter(x=trace["X"], y=trace["Y"], mode="lines", hoverinfo="skip", showlegend=False,
+                               line=dict(color="rgba(128,128,128,0.45)", width=10)))
+    for drv, d in ot.groupby("Attacker", sort=False):
+        drs = ["" if v is None or pd.isna(v) else (" · DRS open" if v else " · no DRS") for v in d["DRS"]]
+        tags = [(" · Lap 1" if l1 else "") + (" · SC restart" if rs else "") for l1, rs in zip(d["Lap1"], d["Restart"])]
+        fig.add_trace(go.Scatter(
+            x=d["X"], y=d["Y"], mode="markers", name=labels.get(drv, drv),
+            marker=dict(size=13 if drv in highlight else 8, color=colours.get(drv, "#FF8700"), opacity=0.85,
+                        line=dict(width=1.5 if drv in highlight else 0.5, color="rgba(128,128,128,0.9)")),
+            customdata=np.column_stack([[labels.get(x, x) for x in d["Defender"]], d["Lap"].fillna(0).astype(int),
+                                        d["Corner"].fillna("—"), d["Located"], drs, tags]),
+            hovertemplate=(f"<b>{labels.get(drv, drv)}</b> passed %{{customdata[0]}}<br>"
+                           "Lap %{customdata[1]} · near %{customdata[2]} (%{customdata[3]})%{customdata[4]}%{customdata[5]}<extra></extra>"),
+        ))
+    if corners is not None and not corners.empty:
+        counts = ot["Corner"].value_counts()
+        for _, c in corners.iterrows():
+            n = int(counts.get(c["Label"], 0))
+            if n:
+                fig.add_annotation(x=c["X"], y=c["Y"], text=f"{c['Label']} · {n}", showarrow=False, yshift=16,
+                                   font=dict(size=10, color=_OVERTAKE_TEXT), bgcolor="rgba(128,128,128,0.25)", borderpad=2)
+    fig.update_layout(height=560, margin=dict(l=0, r=0, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)",
+                      plot_bgcolor="rgba(0,0,0,0)", hovermode="closest",
+                      xaxis=dict(visible=False, scaleanchor="y", scaleratio=1), yaxis=dict(visible=False),
+                      legend=dict(orientation="h", yanchor="top", y=-0.02, font=dict(size=10, color=_OVERTAKE_TEXT)))
+    return fig
+
+
+def build_overtake_hotspots_fig(hotspots: pd.DataFrame | None, top_n: int = 10) -> go.Figure | None:
+    """Horizontal bars of on-track passes per corner (most first), with how many drivers passed there."""
+    if hotspots is None or hotspots.empty:
+        return None
+    h = hotspots.head(top_n).iloc[::-1]   # reversed so the busiest corner is on top
+    fig = go.Figure(go.Bar(x=h["Passes"], y=h["Corner"], orientation="h", marker_color="#FF8700",
+                           text=[f"{p} · {d} drivers" for p, d in zip(h["Passes"], h["Drivers"])], textposition="auto",
+                           hovertemplate="%{y}: %{x} passes<extra></extra>"))
+    fig.update_xaxes(title_text="On-track passes", gridcolor="rgba(128,128,128,0.18)")
+    fig.update_yaxes(type="category")
+    fig.update_layout(height=120 + 28 * len(h), margin=dict(l=10, r=10, t=10, b=40),
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    return fig
