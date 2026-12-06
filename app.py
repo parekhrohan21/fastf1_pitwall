@@ -32,10 +32,10 @@ mechanisms keep reruns fast (#203):
 - ``@st.cache_data(ttl=3600)`` builders in ``loader.py`` are keyed on ``sess_key``
   (``"{year}_{gp}_{session}"``) plus plain ``pd.DataFrame`` lap snapshots, so each
   section's statistics are computed once per session.
-- ``@st.fragment`` wraps seven interactive heavy sections (``_frag_brag_video``,
+- ``@st.fragment`` wraps eight interactive heavy sections (``_frag_brag_video``,
   ``_frag_weekend_progression``, ``_frag_teammate_battle``, ``_frag_grid_heatmap``,
-  ``_frag_race_control``, ``_frag_team_radio``, ``_frag_track_map``) so widget clicks inside them rerun
-  only that fragment instead of all 30 sections.
+  ``_frag_race_control``, ``_frag_team_radio``, ``_frag_overtakes``, ``_frag_track_map``) so widget clicks inside them rerun
+  only that fragment instead of all 31 sections.
 
 Render flow
 -----------
@@ -64,7 +64,7 @@ Render flow
                             speed/time deltas, and 50 m micro-sector dominance
                             streamgraph (#199). Stops early if ``tel1`` is ``None``.
 10. Field-wide analysis     fastest-laps leaderboard, speed traps (#150), clean vs
-                            dirty air (#157), brag video fragment (#171), weekend
+                            dirty air (#157), overtake map fragment (#212), brag video fragment (#171), weekend
                             progression fragment (#156), ideal lap (#205), teammate
                             battle fragment (#152), grid heatmap fragment (#85),
                             gap to leader (#206), race control fragment (#118),
@@ -226,6 +226,7 @@ from src.ui.components import (
     _render_grid_heatmap_section,      # renders 3-20 driver Sector Split, Lap Pace & Top Speed Plotly heatmaps (#85)
     _render_gap_to_leader_section,     # renders Lap-by-Lap Gap to Leader chart with flag shading & final/peak gap cards (#206)
     _render_position_section,          # renders inverted-Y Race Position chart (P1 at top) across all laps (#207)
+    _render_overtakes_section,         # renders official OpenF1 overtake map, corner hotspots, per-driver tally & cross-check (#212)
     _render_team_radio_section,        # renders Team Radio timeline by lap, SC/VSC/red flag lines & audio players (#211)
     render_maps_block,                 # renders 5-tab Track Map suite (Speed/Dominance, Inputs, Replay, Corner, Traction)
     _render_weekend_progression_section,# renders FP1->Race Weekend Progression chart, mileage & tyre allocation matrix (#156)
@@ -1627,6 +1628,33 @@ _render_dirty_air_section(
     sess_key, _all_laps1, _da_session_type, _hl_drivers, _hl_colours, _fmt_driver1
 )
 
+# ── Official Overtake Map & Per-Corner Hotspots (Issue #212) ────────────────
+# OpenF1's official overtake log on the circuit map, the busiest corners and a
+# per-driver tally, cross-checked against the Clean Air vs Dirty Air estimate
+# above. Race / Sprint only. A fragment, so the filters do not rerun the page.
+@st.fragment
+def _frag_overtakes():
+    """Fragment wrapper for _render_overtakes_section (#212).
+
+    Draws nothing unless a loaded session is a Race or Sprint. In session-compare
+    mode each session gets its own tab.
+    """
+    _types = [_da_session_type] + ([str(getattr(sess2, "name", ""))] if sess2 is not None else [])
+    if not any(t.upper() in {"RACE", "SPRINT", "R", "S"} for t in _types):
+        return
+    st.markdown("<div class='section-title'>🏁 Official Overtake Map & Corner Hotspots</div>", unsafe_allow_html=True)
+    if sess2 is not None:
+        tab_o1, tab_o2 = st.tabs([f"Session 1 ({year1})", f"Session 2 ({year2})"])
+        # The prefixes keep widget keys unique if both sessions are the same one
+        with tab_o1:
+            _render_overtakes_section(f"s1_{sess_key}", sess, _all_laps1, _types[0], [driver1], _fmt_driver1)
+        with tab_o2:
+            _render_overtakes_section(f"s2_{sess_key2}", sess2, _all_laps2, _types[1], [driver2], _fmt_driver2)
+    else:
+        _render_overtakes_section(sess_key, sess, _all_laps1, _da_session_type, _hl_drivers, _fmt_driver1)
+
+_frag_overtakes()
+
 # ── Automated Session Brag Video (Issue #171) ──────────────────────────────
 # CHANGE (#203): Isolate Brag Video controls inside @st.fragment so changing
 # mode/resolution/FPS or generating a clip does not rerun the whole page.
@@ -1866,7 +1894,7 @@ else:
 
 # ── Track Map ─────────────────────────────────────────────────────────────────
 # CHANGE (#203): Isolate Track Map tabs, corner selectors & race replay inside
-# @st.fragment so map interactions never rerun the full 30-section page.
+# @st.fragment so map interactions never rerun the full 31-section page.
 @st.fragment
 def _frag_track_map():
     """Fragment wrapper for render_maps_block (#4, #6, #78, #80, #136, #155, #203).
