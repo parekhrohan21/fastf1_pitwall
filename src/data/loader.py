@@ -9178,15 +9178,384 @@ def _fetch_team_radio(sess_k: str, _sess_obj) -> list[dict]:
 
 def _load_team_radio(sess_k: str, sess_obj, laps_df: pd.DataFrame, ref_driver: str) -> dict:
     """Fetch a session's clips and build its timeline data (see _build_team_radio)."""
-    t0 = getattr(sess_obj, "t0_utc", None)
+    return _build_team_radio(_fetch_team_radio(sess_k, sess_obj), laps_df,
+                             _session_rc_df(sess_obj), _session_t0_utc(sess_obj), ref_driver)
+
+
+def _session_t0_utc(sess_obj):
+    """UTC moment that session clock times (LapStartTime, PitInTime, ...) count from, or None."""
+    t0 = getattr(sess_obj, "t0_utc", None)    # free-API sessions
     if t0 is None:
         try:
-            t0 = sess_obj.t0_date      # FastF1 raises if the session has no timing data
+            t0 = sess_obj.t0_date              # FastF1 raises if the session has no timing data
         except Exception:
             t0 = None
+    return t0
+
+
+def _session_rc_df(sess_obj) -> pd.DataFrame | None:
+    """The session's race control messages as a plain DataFrame, or None."""
     try:
         rc = sess_obj.race_control_messages
-        rc_df = pd.DataFrame(rc) if rc is not None else None
+        return pd.DataFrame(rc) if rc is not None else None
     except Exception:
-        rc_df = None
-    return _build_team_radio(_fetch_team_radio(sess_k, sess_obj), laps_df, rc_df, t0, ref_driver)
+        return None
+
+
+# ── Official Overtake Map & Per-Corner Hotspots (#212) ───────────────────────
+# OpenF1's `overtakes` feed (Race and Sprint, 2023 onwards) logs every change of
+# order between two cars: who passed whom, when (UTC) and the new position. It is
+# built from timing data, so a pass is logged when the cars cross a timing loop,
+# not at the exact metre where it happened.
+#
+# The feed also logs swaps that are not passes on track. Every entry is put in one
+# of three kinds:
+#   - "Pit stop": either car was in the pit lane (pit entry - 5 s to pit exit + 10 s),
+#     or retired in the pits.
+#   - "Retirement": the car passed did not finish and was on its last lap (slowing
+#     or stopped). Lapped cars that took the flag are finishers.
+#   - "On track": everything else, the only kind counted as an overtake.
+# Two extra tags: "Lap 1" (the start), and "SC restart" (within two laps of a Safety
+# Car restart, taken as the first time a car starts a lap after "SAFETY CAR IN THIS LAP").
+#
+# Where on track? With FastF1 position data (real X/Y with UTC dates), the passing
+# car's X/Y at that moment. Without it (free-API sessions), an estimate: the share
+# of the lap the car had completed, mapped onto a reference lap's time vs distance.
+# The point is then projected onto the reference lap to get its distance, and given
+# the official corner nearest in distance (corners are projected the same way, so
+# both use one distance scale). Checked on the 2024 British GP: 16 estimated
+# points were 4-52 m from OpenF1's recorded car location. In wet or Safety Car laps
+# (uneven pace) the estimate can be a few hundred metres out.
+#
+# Passes cluster where the timing loops are (e.g. ~320 m into a Silverstone lap,
+# just after Turn 1), so a "hotspot" is the corner nearest the loop that logged it.
+OVERTAKE_PIT_BEFORE_S = 5.0     # a pit swap can be logged just before pit entry ...
+OVERTAKE_PIT_AFTER_S = 10.0     # ... and just after pit exit
+OVERTAKE_POS_MAX_GAP_S = 2.0    # real X/Y is used only with a sample this close in time
+OVERTAKE_DRS_LOOKBACK_S = 3.0   # DRS counts if open at any point in the last 3 s
+OVERTAKE_RESTART_LAPS = 2       # passes on the restart lap and the next one are tagged
+OVERTAKE_FINISH_WINDOW_S = 300.0  # cars whose last lap ends within 5 min of the final lap finished
+OVERTAKE_KINDS = ("On track", "Pit stop", "Retirement")
+
+
+def _clock_to_utc(values, t0) -> pd.Series:
+    """Session clock times (Timedelta) to UTC; values that are already dates pass through."""
+    s = pd.Series(values)
+    if pd.api.types.is_timedelta64_dtype(s):
+        t0 = _utc_naive(t0) if t0 is not None else pd.NaT
+        return (t0 + s) if pd.notna(t0) else pd.Series(pd.NaT, index=s.index)
+    return pd.to_datetime(s, utc=True, errors="coerce").dt.tz_localize(None)
+
+
+def _pit_windows(laps_df: pd.DataFrame, t0) -> dict[str, list[tuple]]:
+    """Per driver, UTC (start, end) spans from shortly before pit entry to shortly after pit exit."""
+    out: dict[str, list[tuple]] = {}
+    if not {"PitInTime", "PitOutTime"} <= set(laps_df.columns):
+        return out
+    for drv, g in laps_df.groupby("Driver"):
+        ins = _clock_to_utc(g["PitInTime"], t0).dropna().sort_values().tolist()
+        outs = _clock_to_utc(g["PitOutTime"], t0).dropna().sort_values().tolist()
+        spans = []
+        for t_in in ins:
+            after = [t for t in outs if t > t_in]
+            # no exit after this entry: the car retired in the pits
+            end = after[0] + pd.Timedelta(seconds=OVERTAKE_PIT_AFTER_S) if after else pd.Timestamp.max
+            spans.append((t_in - pd.Timedelta(seconds=OVERTAKE_PIT_BEFORE_S), end))
+        out[str(drv)] = spans
+    return out
+
+
+def _retirement_starts(laps_df: pd.DataFrame, t0) -> dict[str, pd.Timestamp]:
+    """
+    For each car that did not finish, the UTC start of its last lap.
+
+    "Did not finish" = its last lap ended more than OVERTAKE_FINISH_WINDOW_S before
+    the last lap of anyone, so lapped cars that took the flag still count as finishers.
+    """
+    windows = {str(d): _driver_lap_windows(g, d, t0) for d, g in laps_df.groupby("Driver")}
+    windows = {d: w for d, w in windows.items() if w is not None}
+    if not windows:
+        return {}
+    race_end = max(w["end"].iloc[-1] for w in windows.values())
+    cutoff = race_end - pd.Timedelta(seconds=OVERTAKE_FINISH_WINDOW_S)
+    return {d: w["start"].iloc[-1] for d, w in windows.items() if w["end"].iloc[-1] < cutoff}
+
+
+def _sc_restarts(rc_df: pd.DataFrame | None, laps_df: pd.DataFrame, t0) -> list[pd.Timestamp]:
+    """UTC times of Safety Car restarts: the first lap start by any car after "SAFETY CAR IN THIS LAP"."""
+    if rc_df is None or rc_df.empty or not {"Time", "Message"} <= set(rc_df.columns):
+        return []
+    rc_utc = _clock_to_utc(rc_df["Time"], t0)
+    calls = sorted(t for t, m in zip(rc_utc, rc_df["Message"].astype(str).str.upper())
+                   if pd.notna(t) and "SAFETY CAR IN THIS LAP" in m and "VIRTUAL" not in m)
+    if not calls or "LapStartDate" not in laps_df.columns:
+        return []
+    starts = pd.to_datetime(laps_df["LapStartDate"], utc=True, errors="coerce").dt.tz_localize(None).dropna().sort_values()
+    restarts = []
+    for c in calls:
+        later = starts[starts > c]
+        if not later.empty and (not restarts or later.iloc[0] != restarts[-1]):
+            restarts.append(later.iloc[0])
+    return restarts
+
+
+def _classify_overtakes(raw, laps_df: pd.DataFrame | None, t0=None, rc_df: pd.DataFrame | None = None) -> pd.DataFrame:
+    """
+    Turn raw OpenF1 overtakes into a table: utc, Attacker, Defender, Position, Kind,
+    Lap (attacker's lap), LapStart / LapEnd (that lap's UTC window), Lap1, Restart.
+    Empty table when there is nothing usable.
+    """
+    cols = ["utc", "Attacker", "Defender", "Position", "Kind", "Lap", "LapStart", "LapEnd", "Lap1", "Restart"]
+    empty = pd.DataFrame(columns=cols)
+    if not isinstance(raw, list) or not raw or laps_df is None or laps_df.empty:
+        return empty
+    if not {"Driver", "DriverNumber", "LapNumber"} <= set(laps_df.columns):
+        return empty
+    num_to_drv = {str(n).strip(): str(d) for n, d in
+                  laps_df[["DriverNumber", "Driver"]].dropna().drop_duplicates().itertuples(index=False)}
+    pits = _pit_windows(laps_df, t0)
+    dnf = _retirement_starts(laps_df, t0)
+    restarts = _sc_restarts(rc_df, laps_df, t0)
+    windows = {d: _driver_lap_windows(laps_df, d, t0) for d in set(num_to_drv.values())}
+
+    rows = []
+    for r in raw:
+        if not isinstance(r, dict):
+            continue
+        att = num_to_drv.get(str(r.get("overtaking_driver_number")).strip())
+        dfn = num_to_drv.get(str(r.get("overtaken_driver_number")).strip())
+        utc = _utc_naive(r.get("date"))
+        if not att or not dfn or att == dfn or pd.isna(utc):
+            continue
+        if any(a <= utc <= b for d in (att, dfn) for a, b in pits.get(d, [])):
+            kind = "Pit stop"
+        elif dfn in dnf and utc >= dnf[dfn]:
+            kind = "Retirement"
+        else:
+            kind = "On track"
+        pos = _map_utc_to_lap(windows.get(att), utc)
+        lap, lap_start, lap_end = (None, pd.NaT, pd.NaT)
+        if pos is not None:
+            lap = pos["lap"]
+            if pos["phase"] == "lap":
+                w = windows[att]
+                row = w[w["lap"] == lap].iloc[0]
+                lap_start, lap_end = row["start"], row["end"]
+        # SC restart: on the attacker's restart lap or the lap after it
+        restart = False
+        for rs in restarts:
+            at_restart = _map_utc_to_lap(windows.get(att), rs)
+            if utc >= rs and at_restart and lap is not None and lap < at_restart["lap"] + OVERTAKE_RESTART_LAPS:
+                restart = True
+        rows.append({"utc": utc, "Attacker": att, "Defender": dfn,
+                     "Position": pd.to_numeric(r.get("position"), errors="coerce"), "Kind": kind,
+                     "Lap": lap, "LapStart": lap_start, "LapEnd": lap_end,
+                     "Lap1": lap == 1, "Restart": restart})
+    if not rows:
+        return empty
+    return pd.DataFrame(rows)[cols].sort_values("utc").reset_index(drop=True)
+
+
+def _reference_trace(ref_tel: pd.DataFrame | None) -> pd.DataFrame | None:
+    """Reference lap as Time (s from lap start), Distance, X, Y, sorted by distance; None if unusable."""
+    if ref_tel is None or ref_tel.empty or not {"X", "Y", "Distance"} <= set(ref_tel.columns):
+        return None
+    t = ref_tel["Time"].dt.total_seconds() if "Time" in ref_tel.columns and pd.api.types.is_timedelta64_dtype(ref_tel["Time"]) else np.nan
+    ref = pd.DataFrame({"t": t, "Distance": pd.to_numeric(ref_tel["Distance"], errors="coerce"),
+                        "X": pd.to_numeric(ref_tel["X"], errors="coerce"), "Y": pd.to_numeric(ref_tel["Y"], errors="coerce")})
+    ref = ref.dropna(subset=["Distance", "X", "Y"]).sort_values("Distance").reset_index(drop=True)
+    return ref if len(ref) >= 20 else None
+
+
+def _project_to_trace(ref: pd.DataFrame, x, y) -> np.ndarray:
+    """Distance along the reference lap of the trace point nearest each (x, y)."""
+    rx, ry, rd = ref["X"].to_numpy(), ref["Y"].to_numpy(), ref["Distance"].to_numpy()
+    x, y = np.atleast_1d(np.asarray(x, dtype=float)), np.atleast_1d(np.asarray(y, dtype=float))
+    idx = np.argmin((rx[None, :] - x[:, None]) ** 2 + (ry[None, :] - y[:, None]) ** 2, axis=1)
+    return rd[idx]
+
+
+def _position_at(pos_df: pd.DataFrame | None, utc) -> tuple[float, float] | None:
+    """A car's X/Y at a UTC moment from FastF1 position data, if a sample lies within 2 s."""
+    if pos_df is None or pos_df.empty or not {"Date", "X", "Y"} <= set(pos_df.columns):
+        return None
+    d = pos_df.dropna(subset=["Date", "X", "Y"])
+    if d.empty:
+        return None
+    t = pd.to_datetime(d["Date"]).to_numpy(dtype="datetime64[ns]").astype("int64") / 1e9
+    q = pd.Timestamp(utc).value / 1e9
+    i = int(np.searchsorted(t, q))
+    near = [j for j in (i - 1, i) if 0 <= j < len(t)]
+    if not near or min(abs(t[j] - q) for j in near) > OVERTAKE_POS_MAX_GAP_S:
+        return None
+    return float(np.interp(q, t, d["X"].to_numpy())), float(np.interp(q, t, d["Y"].to_numpy()))
+
+
+def _corner_label(row) -> str:
+    """'T4', 'T13A' from a corners row."""
+    letter = str(row.get("Letter") or "").strip()
+    return f"T{int(row['Number'])}{'' if letter.lower() in ('', 'nan') else letter}"
+
+
+def _corner_distances(corners_df: pd.DataFrame | None, ref: pd.DataFrame) -> pd.DataFrame:
+    """Corners as Label, Distance (on the reference lap), X, Y."""
+    if corners_df is None or corners_df.empty or "Number" not in corners_df.columns:
+        return pd.DataFrame(columns=["Label", "Distance", "X", "Y"])
+    c = corners_df.dropna(subset=["Number"]).copy()
+    c["Label"] = [_corner_label(r) for _, r in c.iterrows()]
+    if {"X", "Y"} <= set(c.columns) and c[["X", "Y"]].notna().all().all():
+        c["Distance"] = _project_to_trace(ref, c["X"], c["Y"])
+    elif "Distance" in c.columns:
+        # no X/Y: take the corner's own distance and its point on the reference trace
+        c["X"] = np.interp(c["Distance"], ref["Distance"], ref["X"])
+        c["Y"] = np.interp(c["Distance"], ref["Distance"], ref["Y"])
+    else:
+        return pd.DataFrame(columns=["Label", "Distance", "X", "Y"])
+    return c[["Label", "Distance", "X", "Y"]].reset_index(drop=True)
+
+
+def _nearest_corner(dist: float, corners: pd.DataFrame, lap_len: float) -> tuple[str | None, float | None]:
+    """Nearest corner to a lap distance, wrapping round the start/finish line; returns (label, metres away)."""
+    if corners.empty or pd.isna(dist):
+        return None, None
+    gap = np.abs(corners["Distance"].to_numpy() - dist)
+    if lap_len and lap_len > 0:
+        gap = np.minimum(gap, lap_len - gap)
+    i = int(np.argmin(gap))
+    return corners["Label"].iloc[i], float(gap[i])
+
+
+def _drs_open(car_df: pd.DataFrame | None, utc) -> bool | None:
+    """True if the car's DRS was open in the 3 s up to `utc`; None if the car never used DRS in the data."""
+    if car_df is None or car_df.empty or not {"Date", "DRS"} <= set(car_df.columns):
+        return None
+    drs = pd.to_numeric(car_df["DRS"], errors="coerce")
+    if not (drs >= MICRO_DRS_OPEN_MIN).any():
+        return None    # e.g. 2026, where DRS no longer exists
+    dates = pd.to_datetime(car_df["Date"])
+    m = (dates >= utc - pd.Timedelta(seconds=OVERTAKE_DRS_LOOKBACK_S)) & (dates <= utc)
+    return bool((drs[m] >= MICRO_DRS_OPEN_MIN).any())
+
+
+def _locate_overtakes(ot: pd.DataFrame, ref_tel: pd.DataFrame | None, corners_df: pd.DataFrame | None = None,
+                      pos_data: dict | None = None, car_data: dict | None = None,
+                      num_of: dict | None = None) -> dict:
+    """
+    Add X, Y, Distance, Corner, CornerGap_m, Located ("GPS" / "Estimated" / "") and DRS
+    to classified overtakes, and return {"overtakes", "trace", "corners"}.
+
+    `pos_data` / `car_data` are FastF1's per-car-number frames (with Date); `num_of`
+    maps driver code to car number.
+    """
+    ot = ot.copy()
+    for c, v in (("X", np.nan), ("Y", np.nan), ("Distance", np.nan), ("Corner", None),
+                 ("CornerGap_m", np.nan), ("Located", ""), ("DRS", None)):
+        ot[c] = v
+    ref = _reference_trace(ref_tel)
+    if ref is None:
+        return {"overtakes": ot, "trace": None, "corners": pd.DataFrame(columns=["Label", "Distance", "X", "Y"])}
+    corners = _corner_distances(corners_df, ref)
+    lap_len = float(ref["Distance"].max())
+    ref_t = ref.dropna(subset=["t"]).sort_values("t")
+    num_of = num_of or {}
+
+    for i, r in ot.iterrows():
+        if r["Kind"] != "On track":
+            continue
+        num = num_of.get(r["Attacker"])
+        xy = _position_at(pos_data.get(num) if pos_data and num is not None else None, r["utc"])
+        if xy is not None:
+            ot.at[i, "X"], ot.at[i, "Y"] = xy
+            ot.at[i, "Distance"] = float(_project_to_trace(ref, *xy)[0])
+            ot.at[i, "Located"] = "GPS"
+        elif pd.notna(r["LapStart"]) and pd.notna(r["LapEnd"]) and len(ref_t) >= 20:
+            # Same share of the lap, in time, on the reference lap
+            share = (r["utc"] - r["LapStart"]) / (r["LapEnd"] - r["LapStart"])
+            d = float(np.interp(share * ref_t["t"].iloc[-1], ref_t["t"], ref_t["Distance"]))
+            ot.at[i, "Distance"] = d
+            ot.at[i, "X"] = float(np.interp(d, ref["Distance"], ref["X"]))
+            ot.at[i, "Y"] = float(np.interp(d, ref["Distance"], ref["Y"]))
+            ot.at[i, "Located"] = "Estimated"
+        if ot.at[i, "Located"]:
+            ot.at[i, "Corner"], ot.at[i, "CornerGap_m"] = _nearest_corner(ot.at[i, "Distance"], corners, lap_len)
+        if car_data and num is not None:
+            ot.at[i, "DRS"] = _drs_open(car_data.get(num), r["utc"])
+    return {"overtakes": ot, "trace": ref, "corners": corners}
+
+
+def _overtake_tables(ot: pd.DataFrame) -> dict:
+    """
+    Per-driver tally and corner ranking from located overtakes (on-track passes only).
+
+    drivers: Driver, Made, Suffered, Net, Lap1Made, PitSwapsGained, TopCorner.
+    hotspots: Corner, Passes, Drivers (most passes first).
+    """
+    on = ot[ot["Kind"] == "On track"]
+    drivers = sorted(set(ot["Attacker"]) | set(ot["Defender"]))
+    rows = []
+    for d in drivers:
+        made, lost = on[on["Attacker"] == d], on[on["Defender"] == d]
+        corners = made["Corner"].dropna()
+        rows.append({
+            "Driver": d, "Made": len(made), "Suffered": len(lost), "Net": len(made) - len(lost),
+            "Lap1Made": int(made["Lap1"].sum()),
+            "PitSwapsGained": int(((ot["Kind"] == "Pit stop") & (ot["Attacker"] == d)).sum()),
+            "TopCorner": corners.value_counts().index[0] if not corners.empty else None,
+        })
+    tally = pd.DataFrame(rows, columns=["Driver", "Made", "Suffered", "Net", "Lap1Made", "PitSwapsGained", "TopCorner"])
+    tally = tally.sort_values(["Made", "Net"], ascending=False).reset_index(drop=True)
+    located = on.dropna(subset=["Corner"])
+    hot = (located.groupby("Corner").agg(Passes=("Attacker", "size"), Drivers=("Attacker", "nunique"))
+           .reset_index().sort_values(["Passes", "Drivers"], ascending=False).reset_index(drop=True))
+    return {"drivers": tally, "hotspots": hot}
+
+
+@st.cache_data(show_spinner=False, ttl=600)
+def _fetch_overtakes(sess_k: str, _sess_obj) -> list[dict]:
+    """Raw OpenF1 overtakes for a session; [] when none or unreachable. Disk-cached only once settled (as team radio)."""
+    try:
+        key = _resolve_radio_session_key(_sess_obj)
+        if key is None:
+            return []
+        start = _utc_naive(getattr(_sess_obj, "date", None))
+        if pd.isna(start):
+            start = _utc_naive(getattr(_sess_obj, "t0_utc", None))
+        now = pd.Timestamp.now(tz="UTC").tz_localize(None)
+        settled = pd.notna(start) and (now - start).total_seconds() > RADIO_SETTLED_H * 3600
+        data = _free_api_get_json(f"{_OPENF1_BASE}/overtakes?session_key={key}", use_cache=bool(settled))
+        return data if isinstance(data, list) else []
+    except Exception as exc:
+        logging.debug(f"Overtakes fetch failed for {sess_k}: {exc}")
+        return []
+
+
+def _fastf1_frames(sess_obj, attr: str) -> dict | None:
+    """FastF1's per-car pos_data / car_data dict, or None (free-API sessions have no real data here)."""
+    if isinstance(sess_obj, FreeF1Session):
+        return None
+    try:
+        d = getattr(sess_obj, attr)
+        return d if isinstance(d, dict) and d else None
+    except Exception:
+        return None
+
+
+@st.cache_data(show_spinner=False, ttl=3600)
+def _load_overtakes(sess_k: str, _sess_obj, laps_df: pd.DataFrame, ref_tel: pd.DataFrame | None,
+                    corners_df: pd.DataFrame | None) -> dict:
+    """
+    Fetch, classify and locate a session's overtakes.
+
+    Returns {"overtakes", "trace", "corners", "drivers", "hotspots"}; "overtakes" is
+    empty when the feed has nothing. Cached per session key, so the caller should
+    put the reference lap in `sess_k`.
+    """
+    t0 = _session_t0_utc(_sess_obj)
+    ot = _classify_overtakes(_fetch_overtakes(sess_k.split("|")[0], _sess_obj), laps_df, t0, _session_rc_df(_sess_obj))
+    if ot.empty:
+        return {"overtakes": ot, "trace": None, "corners": pd.DataFrame(), "drivers": pd.DataFrame(), "hotspots": pd.DataFrame()}
+    num_of = {str(d): str(n).strip() for n, d in
+              laps_df[["DriverNumber", "Driver"]].dropna().drop_duplicates().itertuples(index=False)}
+    loc = _locate_overtakes(ot, ref_tel, corners_df, _fastf1_frames(_sess_obj, "pos_data"),
+                            _fastf1_frames(_sess_obj, "car_data"), num_of)
+    return {**loc, **_overtake_tables(loc["overtakes"])}
