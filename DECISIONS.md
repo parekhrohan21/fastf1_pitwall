@@ -67,6 +67,7 @@ sequence; the mapping is given in each record where one exists.
 | [035](#adr-035--unified-disk-cache-shared-session-resource-and-lazy-telemetry) | Unified disk cache, shared session resource and lazy telemetry | #203 |
 | [036](#adr-036--widget-key-disambiguation-unindented-markdown-html-and-historical-weather-fallback) | Widget-key disambiguation, unindented Markdown HTML and historical weather fallback | #204, #205–#210 |
 | [037](#adr-037--team-radio-placed-on-laps-by-recording-time) | Team radio placed on laps by recording time | #211 |
+| [038](#adr-038--official-overtakes-filtered-to-on-track-passes-and-placed-by-corner) | Official overtakes filtered to on-track passes and placed by corner | #212 |
 
 ---
 
@@ -708,3 +709,28 @@ plus out-lap sector deltas $S_1, S_2, S_3$ against clean sector baselines. A sta
 - *Use race control lap numbers*: these follow the leader and do not match other drivers' laps.
 
 **Consequences & guardrails.** Laps can still be one out near the line. There is no check against the broadcast itself. Only links to `livetiming.formula1.com` are played. `tests/test_team_radio.py` (29 tests).
+
+
+---
+
+## ADR-038 — Official overtakes filtered to on-track passes and placed by corner
+
+**Issue / PR:** #212 · `AGENT.md` Decision #55 · notes above `OVERTAKE_PIT_BEFORE_S` in `src/data/loader.py`
+
+**Context.** OpenF1's `overtakes` log records every change of order between two cars, built from timing data. On the 2026 British GP it held 232 entries: 70 happened while a car was in the pit lane and 25 were cars going past Verstappen and Hülkenberg as they slowed to retire. The log has no location.
+
+**Decision.**
+1. Classify each entry: *Pit stop* if either car was between pit entry − 5 s and pit exit + 10 s (or never left the pits); *Retirement* if the car passed did not finish and was on its last lap; otherwise *On track*. Only on-track entries count as passes.
+2. A car finished if its last lap ended within 5 minutes of the race's final lap, so lapped finishers are not retirements.
+3. Locate a pass by the passing car's FastF1 GPS (a sample within 2 s), else by the share of its lap completed, mapped onto the session's fastest lap.
+4. Project passes and corner markers onto that reference lap and give each pass the nearest corner by distance, wrapping round the line.
+5. Tag passes on lap 1, on the Safety Car restart lap or the next one (restart = first lap start after "SAFETY CAR IN THIS LAP"), and with DRS open in the previous 3 s when car data has DRS.
+
+**Maths & logic.** Estimated distance $d = D_{ref}\left(\frac{t - t_{start}}{t_{end} - t_{start}} \cdot T_{ref}\right)$, where $D_{ref}(\tau)$ is the reference lap's distance at time $\tau$ and $T_{ref}$ its lap time.
+
+**Alternatives & trade-offs.**
+- *Lap-end position changes* (the Clean Air vs Dirty Air estimate): misses passes undone within a lap and cannot say where. Kept as a cross-check.
+- *Nearest corner by X/Y*: can pick a corner on a parallel straight; distance along the lap cannot.
+- *Fetching OpenF1 `location` per pass*: exact, but one request per pass (hundreds per race at the 3 req/s limit).
+
+**Consequences & guardrails.** On the 2026 British GP the lap-timing estimate matched GPS to a median 31 m (same corner for 76% of passes); on the wet 2025 British GP the median was 144 m. On the 2024 British GP, 16 estimated points were 4–52 m from OpenF1's recorded location. Passes are logged at timing loops, so they cluster there and a hotspot names the corner nearest the loop. Race and Sprint only. `tests/test_overtakes.py` (16 tests).
