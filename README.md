@@ -182,7 +182,7 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 - **Multi-Driver Grid Analysis & Heatmaps** ([Issue #85](https://github.com/parekhrohan21/fastf1_pitwall/issues/85)): Grid-wide analytical matrix allowing users to select 3 to 20 drivers across the field. Renders interactive Plotly heatmaps for **Sector Split Deltas**, **Lap-by-Lap Pace Heatmap**, and **Top Speed Matrix**.
 - **Race Control Incident Timeline & Flag Overlays** ([Issue #118](https://github.com/parekhrohan21/fastf1_pitwall/issues/118)): Overlays semi-transparent Safety Car 🟠, VSC 🟡, Red Flag 🔴, and Yellow Flag 🟡 zone bands on pace and gap charts, accompanied by a searchable and filterable **Race Control Feed** table.
 - **Team Radio Timeline & Playback** ([Issue #211](https://github.com/parekhrohan21/fastf1_pitwall/issues/211)): Play the driver radio clips F1 broadcast (2023 onwards), each placed on the lap it was recorded. Safety Car, VSC and red flag starts are drawn on the same axis, clips within 3 minutes of one are tagged, and you can filter by driver and lap range. Sessions without clips show a short message.
-- **Official Overtake Map & Corner Hotspots** ([Issue #212](https://github.com/parekhrohan21/fastf1_pitwall/issues/212))): Race and Sprint only, 2023 onwards. Places every pass from OpenF1's official overtake log on the circuit map, ranks the busiest overtaking corners, and tallies passes made, passes suffered and net places per driver. Pit-stop swaps and cars passed while retiring are left out and counted separately. Passes are tagged for lap 1, Safety Car restarts and DRS (when car data has it), and cross-checked against the Clean Air vs Dirty Air estimate.
+- **Official Overtake Map & Corner Hotspots** ([Issue #212](https://github.com/parekhrohan21/fastf1_pitwall/issues/212)): Race and Sprint only, 2023 onwards. Places every pass from OpenF1's official overtake log on the circuit map, ranks the busiest overtaking corners, and tallies passes made, passes suffered and net places per driver. Pit-stop swaps and cars passed while retiring are left out and counted separately. Passes are tagged for lap 1, Safety Car restarts and DRS (when car data has it), and cross-checked against the Clean Air vs Dirty Air estimate.
 - **Gap to Leader & Race Position Charts**: Lap-by-lap time gap chart to race leader with pit markers (▼) and an inverted Y-axis position tracking chart.
 - **Official Classification & Championship Standings**: Complete official session classifications (with points, retirements, and pit stop counts) and season constructor standings dynamically loaded from the Ergast API.
 - **Driver Headshots in Summary Banner**: The driver banner automatically fetches official F1 portrait photos as circular headshots with team-coloured ring borders.
@@ -259,7 +259,7 @@ fastf1_pitwall/
 │   │   │                       # maps, replays, corners, braking, traction exits, track evolution, gears, DNA & speed radars,
 │   │   │                       # corner geometry, micro-sector streamgraphs, standing-start launch telemetry, teammate matrix,
 │   │   │                       # pit loss, weekend progression, dirty air, latent space, team radio timeline,
-│   │                       # overtake map & corner hotspot bars)
+│   │   │                       # overtake map & corner hotspot bars)
 │   │   ├── matplotlib.py       # Static Matplotlib telemetry charts & dynamic channel filtering (lazy-imported)
 │   │   └── video.py            # Pillow brag-video frame renderer + MP4 / GIF encoding (lazy-imported)
 │   └── ui/
