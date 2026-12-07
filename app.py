@@ -1639,11 +1639,17 @@ def _frag_overtakes():
     Draws nothing unless a loaded session is a Race or Sprint. In session-compare
     mode each session gets its own tab.
     """
+    # Session type of each loaded session, read from the session itself ("Race",
+    # "Sprint", ...) rather than the sidebar, which may have changed since loading
     _types = [_da_session_type] + ([str(getattr(sess2, "name", ""))] if sess2 is not None else [])
+    # The overtake log only exists for Races and Sprints: show nothing at all
+    # (not even the title) when neither session is one
     if not any(t.upper() in {"RACE", "SPRINT", "R", "S"} for t in _types):
         return
     st.markdown("<div class='section-title'>🏁 Official Overtake Map & Corner Hotspots</div>", unsafe_allow_html=True)
     if sess2 is not None:
+        # Session compare: one tab per session, each highlighting its own driver.
+        # A tab whose session is not a Race / Sprint shows a short note instead.
         tab_o1, tab_o2 = st.tabs([f"Session 1 ({year1})", f"Session 2 ({year2})"])
         # The prefixes keep widget keys unique if both sessions are the same one
         with tab_o1:
@@ -1651,6 +1657,8 @@ def _frag_overtakes():
         with tab_o2:
             _render_overtakes_section(f"s2_{sess_key2}", sess2, _all_laps2, _types[1], [driver2], _fmt_driver2)
     else:
+        # One session: the selected driver(s) get larger dots on the map and a
+        # line each in the cross-check with the Clean Air vs Dirty Air estimate
         _render_overtakes_section(sess_key, sess, _all_laps1, _da_session_type, _hl_drivers, _fmt_driver1)
 
 _frag_overtakes()
@@ -1858,7 +1866,10 @@ def _frag_team_radio():
     that starts on the selected driver(s).
     """
     st.markdown("<div class='section-title'>📻 Team Radio</div>", unsafe_allow_html=True)
+    # Clips are fetched from OpenF1 when this section first draws (and kept for
+    # 10 minutes); a session without clips shows a short note instead
     if sess2 is not None:
+        # Session compare: one tab per session, each starting on its own driver
         tab_r1, tab_r2 = st.tabs([f"Session 1 ({year1})", f"Session 2 ({year2})"])
         # The prefixes keep widget keys unique if both sessions are the same one
         with tab_r1:
@@ -1866,6 +1877,8 @@ def _frag_team_radio():
         with tab_r2:
             _render_team_radio_section(f"s2_{sess_key2}", sess2, _all_laps2, [driver2], _fmt_driver2)
     else:
+        # One session: start on Driver 1 (and Driver 2 in Compare Mode). If
+        # neither has a clip, the section falls back to showing every driver.
         _render_team_radio_section(sess_key, sess, _all_laps1,
                                    [driver1] + ([driver2] if compare and driver2 else []), _fmt_driver1)
 
