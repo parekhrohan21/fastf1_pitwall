@@ -9152,6 +9152,30 @@ def _resolve_radio_session_key(_sess_obj) -> int | None:
     return best
 
 
+def _fetch_openf1_feed(endpoint: str, sess_k: str, sess_obj) -> list[dict]:
+    """
+    One OpenF1 per-session feed (team_radio, overtakes, intervals, ...) as a list;
+    [] when there is no data or the feed is unreachable.
+
+    Saved to disk only once the session is RADIO_SETTLED_H old, so a list fetched
+    mid-race is never frozen; callers add a short memory cache on top.
+    """
+    try:
+        key = _resolve_radio_session_key(sess_obj)
+        if key is None:
+            return []
+        start = _utc_naive(getattr(sess_obj, "date", None))
+        if pd.isna(start):
+            start = _utc_naive(getattr(sess_obj, "t0_utc", None))
+        now = pd.Timestamp.now(tz="UTC").tz_localize(None)
+        settled = pd.notna(start) and (now - start).total_seconds() > RADIO_SETTLED_H * 3600
+        data = _free_api_get_json(f"{_OPENF1_BASE}/{endpoint}?session_key={key}", use_cache=bool(settled))
+        return data if isinstance(data, list) else []
+    except Exception as exc:
+        logging.debug(f"OpenF1 {endpoint} fetch failed for {sess_k}: {exc}")
+        return []
+
+
 @st.cache_data(show_spinner=False, ttl=600)
 def _fetch_team_radio(sess_k: str, _sess_obj) -> list[dict]:
     """
@@ -9160,20 +9184,7 @@ def _fetch_team_radio(sess_k: str, _sess_obj) -> list[dict]:
     Saved to disk only once the session is RADIO_SETTLED_H old, so a list fetched
     mid-race is never frozen. The 10-minute memory cache covers the rest.
     """
-    try:
-        key = _resolve_radio_session_key(_sess_obj)
-        if key is None:
-            return []
-        start = _utc_naive(getattr(_sess_obj, "date", None))
-        if pd.isna(start):
-            start = _utc_naive(getattr(_sess_obj, "t0_utc", None))
-        now = pd.Timestamp.now(tz="UTC").tz_localize(None)
-        settled = pd.notna(start) and (now - start).total_seconds() > RADIO_SETTLED_H * 3600
-        data = _free_api_get_json(f"{_OPENF1_BASE}/team_radio?session_key={key}", use_cache=bool(settled))
-        return data if isinstance(data, list) else []
-    except Exception as exc:
-        logging.debug(f"Team radio fetch failed for {sess_k}: {exc}")
-        return []
+    return _fetch_openf1_feed("team_radio", sess_k, _sess_obj)
 
 
 def _load_team_radio(sess_k: str, sess_obj, laps_df: pd.DataFrame, ref_driver: str) -> dict:
@@ -9513,20 +9524,7 @@ def _overtake_tables(ot: pd.DataFrame) -> dict:
 @st.cache_data(show_spinner=False, ttl=600)
 def _fetch_overtakes(sess_k: str, _sess_obj) -> list[dict]:
     """Raw OpenF1 overtakes for a session; [] when none or unreachable. Disk-cached only once settled (as team radio)."""
-    try:
-        key = _resolve_radio_session_key(_sess_obj)
-        if key is None:
-            return []
-        start = _utc_naive(getattr(_sess_obj, "date", None))
-        if pd.isna(start):
-            start = _utc_naive(getattr(_sess_obj, "t0_utc", None))
-        now = pd.Timestamp.now(tz="UTC").tz_localize(None)
-        settled = pd.notna(start) and (now - start).total_seconds() > RADIO_SETTLED_H * 3600
-        data = _free_api_get_json(f"{_OPENF1_BASE}/overtakes?session_key={key}", use_cache=bool(settled))
-        return data if isinstance(data, list) else []
-    except Exception as exc:
-        logging.debug(f"Overtakes fetch failed for {sess_k}: {exc}")
-        return []
+    return _fetch_openf1_feed("overtakes", sess_k, _sess_obj)
 
 
 def _fastf1_frames(sess_obj, attr: str) -> dict | None:
