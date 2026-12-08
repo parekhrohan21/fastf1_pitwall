@@ -32,10 +32,10 @@ mechanisms keep reruns fast (#203):
 - ``@st.cache_data(ttl=3600)`` builders in ``loader.py`` are keyed on ``sess_key``
   (``"{year}_{gp}_{session}"``) plus plain ``pd.DataFrame`` lap snapshots, so each
   section's statistics are computed once per session.
-- ``@st.fragment`` wraps eight interactive heavy sections (``_frag_brag_video``,
+- ``@st.fragment`` wraps nine interactive heavy sections (``_frag_brag_video``,
   ``_frag_weekend_progression``, ``_frag_teammate_battle``, ``_frag_grid_heatmap``,
-  ``_frag_race_control``, ``_frag_team_radio``, ``_frag_overtakes``, ``_frag_track_map``) so widget clicks inside them rerun
-  only that fragment instead of all 31 sections.
+  ``_frag_race_control``, ``_frag_team_radio``, ``_frag_overtakes``, ``_frag_battles``, ``_frag_track_map``) so widget
+  clicks inside them rerun only that fragment instead of all 32 sections.
 
 Render flow
 -----------
@@ -51,7 +51,8 @@ Render flow
  7. Telemetry fetch         ``ensure_session_telemetry()`` upgrade + per-lap car
                             telemetry cache (``sess_key2 or sess_key`` fallback, #209)
                             + constructor accent re-theming.
- 8. Driver analysis         summaries, stats, lap history, fuel-adjusted pace,
+ 8. Driver analysis         summaries, stats, lap history (optional battle
+                            windows, #213), fuel-adjusted pace,
                             stints, pit stops, undercut simulator, pit transit loss
                             (#153), fuel-decoupled tyre deg & cliff matrix (#151),
                             strategy simulator (#196), consistency, weather (#210),
@@ -64,7 +65,8 @@ Render flow
                             speed/time deltas, and 50 m micro-sector dominance
                             streamgraph (#199). Stops early if ``tel1`` is ``None``.
 10. Field-wide analysis     fastest-laps leaderboard, speed traps (#150), clean vs
-                            dirty air (#157), overtake map fragment (#212), brag video fragment (#171), weekend
+                            dirty air (#157), overtake map fragment (#212), battle &
+                            DRS train fragment (#213), brag video fragment (#171), weekend
                             progression fragment (#156), ideal lap (#205), teammate
                             battle fragment (#152), grid heatmap fragment (#85),
                             gap to leader (#206), race control fragment (#118),
@@ -163,6 +165,7 @@ from src.data.loader import (
     _build_driver_standings,     # _build_driver_standings(year, round_no) -> Jolpica/Ergast driver standings list
     _build_final_classification, # _build_final_classification(sess_k, _results_df) -> cleaned official session results DataFrame
     _build_lap_history,          # _build_lap_history(driver, sess_k, laps_df) -> per-lap times, compounds & pit flags DataFrame
+    _load_battles,               # _load_battles(sess_k, sess, laps_df) -> battles, DRS trains & time-within-1s leaderboard (#213)
     _build_fuel_adjusted,        # _build_fuel_adjusted(driver, sess_k, fuel_effect, laps_df) -> empty-tank normalised pace DataFrame
     _build_fuel_sim_leaderboard, # _build_fuel_sim_leaderboard(sess_k, fuel_effect, laps_df) -> field ranked by median fuel-adj pace
     _build_stints,               # _build_stints(driver, sess_k, laps_df) -> list of stint dicts (compound, start/end lap, tyre age)
@@ -227,6 +230,7 @@ from src.ui.components import (
     _render_gap_to_leader_section,     # renders Lap-by-Lap Gap to Leader chart with flag shading & final/peak gap cards (#206)
     _render_position_section,          # renders inverted-Y Race Position chart (P1 at top) across all laps (#207)
     _render_overtakes_section,         # renders official OpenF1 overtake map, corner hotspots, per-driver tally & cross-check (#212)
+    _render_battles_section,           # renders battle Gantt, DRS trains per lap & time-within-1s leaderboard (#213)
     _render_team_radio_section,        # renders Team Radio timeline by lap, SC/VSC/red flag lines & audio players (#211)
     render_maps_block,                 # renders 5-tab Track Map suite (Speed/Dominance, Inputs, Replay, Corner, Traction)
     _render_weekend_progression_section,# renders FP1->Race Weekend Progression chart, mileage & tyre allocation matrix (#156)
@@ -245,6 +249,7 @@ from src.charts.plotly import (
     build_tyre_deg_fig,   # build_tyre_deg_fig(...) -> (Plotly deg figure with OLS/quadratic/cliff lines, stint table_rows)
     build_undercut_chart, # build_undercut_chart(...) -> pit-window on-track gap chart marking both drivers' pit laps
     _add_flag_zones,      # _add_flag_zones(fig, rc_messages) -> overlays SC / VSC / Red / Yellow translucent bands
+    add_battle_windows,   # add_battle_windows(fig, battles, drivers) -> shades battle laps on Lap Time History (#213)
 )
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
@@ -907,6 +912,18 @@ else:
 
     # Draw the chart (flag periods shaded) and keep it for the PDF export
     _lap_hist_fig_obj = _lap_history_fig(_hist_pairs_filtered, _hist_laps, rc_messages=_rc_messages)
+
+    # Optional battle windows (#213): shade the laps the selected driver(s) spent
+    # within 1 s of the same car (see the Battle & DRS Train Detector section).
+    # Race / Sprint only, and only for one session: in session compare the two
+    # sessions' lap numbers do not line up. Off by default to keep the chart clean.
+    if sess2 is None and str(getattr(sess, "name", "")).upper() in {"RACE", "SPRINT"}:
+        if st.checkbox("Mark battles (laps within 1 s of the same car, coloured by outcome)",
+                       value=False, key="lap_hist_battles"):
+            _hist_battles = _load_battles(sess_key, sess, _all_laps1)["battles"]
+            _hist_drivers = [driver1] + ([driver2] if compare and driver2 else [])
+            if add_battle_windows(_lap_hist_fig_obj, _hist_battles, _hist_drivers) == 0:
+                st.caption("No battles for the selected driver(s).")
     _export_figs["Lap Time History"] = _lap_hist_fig_obj
     st.plotly_chart(_lap_hist_fig_obj, width="stretch", config={"displayModeBar": False})
 
@@ -1662,6 +1679,31 @@ def _frag_overtakes():
         _render_overtakes_section(sess_key, sess, _all_laps1, _da_session_type, _hl_drivers, _fmt_driver1)
 
 _frag_overtakes()
+
+# ── Battle & DRS Train Detector (Issue #213) ────────────────────────────────
+# Pairs of cars within 1 s for 2+ laps in a row (with how each battle ended),
+# DRS trains per lap and time spent within 1 s, from OpenF1 intervals (lap-end
+# gaps as a fallback). Race / Sprint only. A fragment, so the driver filter
+# does not rerun the page.
+@st.fragment
+def _frag_battles():
+    """Fragment wrapper for _render_battles_section (#213); same gating and tabs as _frag_overtakes."""
+    _types = [_da_session_type] + ([str(getattr(sess2, "name", ""))] if sess2 is not None else [])
+    if not any(t.upper() in {"RACE", "SPRINT", "R", "S"} for t in _types):
+        return
+    st.markdown("<div class='section-title'>⚔️ Battle & DRS Train Detector</div>", unsafe_allow_html=True)
+    if sess2 is not None:
+        # Session compare: one tab per session; the prefixes keep widget keys unique
+        tab_b1, tab_b2 = st.tabs([f"Session 1 ({year1})", f"Session 2 ({year2})"])
+        with tab_b1:
+            _render_battles_section(f"s1_{sess_key}", sess, _all_laps1, _types[0], [driver1], _fmt_driver1)
+        with tab_b2:
+            _render_battles_section(f"s2_{sess_key2}", sess2, _all_laps2, _types[1], [driver2], _fmt_driver2)
+    else:
+        # One session: the selected driver(s) get the top rows of the battle Gantt
+        _render_battles_section(sess_key, sess, _all_laps1, _da_session_type, _hl_drivers, _fmt_driver1)
+
+_frag_battles()
 
 # ── Automated Session Brag Video (Issue #171) ──────────────────────────────
 # CHANGE (#203): Isolate Brag Video controls inside @st.fragment so changing
