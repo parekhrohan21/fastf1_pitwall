@@ -9557,3 +9557,310 @@ def _load_overtakes(sess_k: str, _sess_obj, laps_df: pd.DataFrame, ref_tel: pd.D
     loc = _locate_overtakes(ot, ref_tel, corners_df, _fastf1_frames(_sess_obj, "pos_data"),
                             _fastf1_frames(_sess_obj, "car_data"), num_of)
     return {**loc, **_overtake_tables(loc["overtakes"])}
+
+
+# ── Battle & DRS Train Detector (#213) ────────────────────────────────────────
+# OpenF1's `intervals` feed gives every car's gap to the car ahead in race order
+# about every 4 s (the leader never appears; lapped cars show "+1 LAP" as their
+# gap to the leader, but still have a numeric interval).
+#
+# Step 1 — close laps. For each driver and lap: the car ahead is the one a place
+# higher at the end of that lap (same lap number). The lap is "close" when at
+# least BATTLE_CLOSE_SHARE of its green-flag interval samples are within
+# BATTLE_GAP_S. Samples during Safety Car, VSC or red flag periods, or while
+# either car is in the pit lane, are dropped (cars bunch up behind the Safety Car
+# and in pit stops without fighting). Time within 1 s is the close share of the
+# lap's green-flag time.
+# Fallback (no feed, e.g. before 2023): the gap at the end of each lap to the car
+# a place ahead, from lap end times; a lap is close if that one gap is within 1 s.
+#
+# Step 2 — battles. Two cars close on BATTLE_MIN_LAPS or more consecutive laps
+# (whichever of them is ahead). Outcome, judged on the lap after the battle:
+# "Pass" if the order changed, "Pit stop" if either pitted, "Retirement" or
+# "Finish" if one stopped or the race ended, "Safety Car" if a neutral period
+# started, else "Gap opened".
+#
+# Lap 1 is skipped (the standing start leaves every car within a second or two).
+#
+# Step 3 — DRS trains. On each lap, chains of BATTLE_TRAIN_MIN cars or more where
+# each car had a close lap behind the next; the car at the front is the leader.
+BATTLE_GAP_S = 1.0          # within this of the car ahead counts as close (DRS range)
+BATTLE_CLOSE_SHARE = 0.5    # share of a lap's green samples that must be close
+BATTLE_MIN_LAPS = 2         # consecutive close laps that make a battle
+BATTLE_TRAIN_MIN = 3        # cars in a chain that make a DRS train
+BATTLE_VSC_END_S = 15.0     # a VSC ending still neutralises racing this long after the call
+BATTLE_FIRST_LAP = 2        # lap 1 is skipped: the standing start bunches the whole field
+
+
+def _neutral_windows(rc_df: pd.DataFrame | None, laps_df: pd.DataFrame, t0) -> list[tuple]:
+    """UTC spans with no real racing: Safety Car (deployed to restart), VSC and red flag."""
+    if rc_df is None or rc_df.empty or not {"Time", "Message"} <= set(rc_df.columns):
+        return []
+    times = _clock_to_utc(rc_df["Time"], t0)
+    flags = rc_df["Flag"].astype(str).str.upper() if "Flag" in rc_df.columns else pd.Series("", index=rc_df.index)
+    msgs = [(t, str(m).upper().strip(), f) for t, m, f in zip(times, rc_df["Message"], flags) if pd.notna(t)]
+    msgs.sort(key=lambda x: x[0])
+    restarts = _sc_restarts(rc_df, laps_df, t0)
+    out = []
+    for i, (t, m, f) in enumerate(msgs):
+        later = msgs[i + 1:]
+        if m.startswith(("VSC", "VIRTUAL SAFETY CAR")) and "DEPLOYED" in m:
+            end = next((x[0] for x in later if "ENDING" in x[1] and x[1].startswith(("VSC", "VIRTUAL"))), None)
+            out.append((t, end + pd.Timedelta(seconds=BATTLE_VSC_END_S) if end is not None else pd.Timestamp.max))
+        elif m.startswith("SAFETY CAR DEPLOYED"):
+            end = next((r for r in restarts if r > t), None)
+            out.append((t, end if end is not None else pd.Timestamp.max))
+        elif f == "RED" or m.startswith("RED FLAG"):
+            # racing resumes at the first lap start after the pit exit reopens
+            reopen = next((x[0] for x in later if "PIT EXIT OPEN" in x[1] or "RESUME" in x[1]), None)
+            end = None
+            if reopen is not None and "LapStartDate" in laps_df.columns:
+                starts = pd.to_datetime(laps_df["LapStartDate"], utc=True, errors="coerce").dt.tz_localize(None)
+                after = starts[starts > reopen]
+                end = after.min() if not after.empty else None
+            out.append((t, end if end is not None else pd.Timestamp.max))
+    return out
+
+
+def _in_spans(times: np.ndarray, spans: list[tuple]) -> np.ndarray:
+    """Boolean mask: which datetime64 `times` fall inside any (start, end) span."""
+    mask = np.zeros(len(times), dtype=bool)
+    for a, b in spans:
+        a = np.datetime64(a) if a != pd.Timestamp.max else np.datetime64("2262-01-01")
+        b = np.datetime64(b) if b != pd.Timestamp.max else np.datetime64("2262-01-01")
+        mask |= (times >= a) & (times <= b)
+    return mask
+
+
+def _car_ahead_by_lap(laps_df: pd.DataFrame) -> dict[tuple, str]:
+    """(driver, lap) -> the driver one place ahead at the end of that lap (same lap number)."""
+    if not {"Driver", "LapNumber", "Position"} <= set(laps_df.columns):
+        return {}
+    d = laps_df[["Driver", "LapNumber", "Position"]].dropna()
+    out = {}
+    for lap, g in d.groupby("LapNumber"):
+        by_pos = dict(zip(g["Position"].astype(int), g["Driver"].astype(str)))
+        for pos, drv in by_pos.items():
+            if pos - 1 in by_pos:
+                out[(drv, int(lap))] = by_pos[pos - 1]
+    return out
+
+
+def _close_laps_from_intervals(raw, laps_df: pd.DataFrame, t0, rc_df: pd.DataFrame | None = None) -> pd.DataFrame:
+    """
+    Per driver and lap, from the interval feed: Ahead, Share (close share of green
+    samples), Interval (median, s), CloseS (seconds within 1 s), GreenS, Close (bool).
+    Empty when the feed has no usable samples.
+    """
+    cols = ["Driver", "Lap", "Ahead", "Share", "Interval", "CloseS", "GreenS", "Close"]
+    if not isinstance(raw, list) or not raw or laps_df is None or laps_df.empty:
+        return pd.DataFrame(columns=cols)
+    num_to_drv = {str(n).strip(): str(d) for n, d in
+                  laps_df[["DriverNumber", "Driver"]].dropna().drop_duplicates().itertuples(index=False)}
+    f = pd.DataFrame([r for r in raw if isinstance(r, dict)])
+    if f.empty or not {"driver_number", "date", "interval"} <= set(f.columns):
+        return pd.DataFrame(columns=cols)
+    f["Driver"] = f["driver_number"].astype(str).str.strip().map(num_to_drv)
+    f["utc"] = pd.to_datetime(f["date"], utc=True, errors="coerce", format="ISO8601").dt.tz_localize(None)
+    f["iv"] = pd.to_numeric(f["interval"], errors="coerce")       # "+1 LAP" strings become NaN
+    f = f.dropna(subset=["Driver", "utc", "iv"])
+    if f.empty:
+        return pd.DataFrame(columns=cols)
+
+    neutral = _neutral_windows(rc_df, laps_df, t0)
+    pits = _pit_windows(laps_df, t0)
+    ahead_of = _car_ahead_by_lap(laps_df)
+    rows = []
+    for drv, g in f.groupby("Driver"):
+        win = _driver_lap_windows(laps_df, drv, t0)
+        if win is None:
+            continue
+        g = g.sort_values("utc")
+        t = g["utc"].to_numpy(dtype="datetime64[ns]")
+        # which lap each sample belongs to (-1 = before the first lap)
+        idx = np.searchsorted(win["start"].to_numpy(dtype="datetime64[ns]"), t, side="right") - 1
+        keep = (idx >= 0) & (t <= win["end"].to_numpy(dtype="datetime64[ns]")[np.clip(idx, 0, None)])
+        keep &= ~_in_spans(t, neutral) & ~_in_spans(t, pits.get(drv, []))
+        g = g.assign(li=idx)[keep]
+        for li, lg in g.groupby("li"):
+            lap = int(win["lap"].iloc[li])
+            ahead = ahead_of.get((drv, lap))
+            if ahead is None or lap < BATTLE_FIRST_LAP:
+                continue
+            lt = lg["utc"].to_numpy(dtype="datetime64[ns]")
+            lg = lg[~_in_spans(lt, pits.get(ahead, []))]      # the car ahead's pit stop is not a battle
+            if len(lg) < 3:
+                continue
+            share = float((lg["iv"] <= BATTLE_GAP_S).mean())
+            green = float((win["end"].iloc[li] - win["start"].iloc[li]).total_seconds()) * len(lg) / max(
+                len(g[g["li"] == li]), 1)
+            rows.append({"Driver": drv, "Lap": lap, "Ahead": ahead, "Share": share,
+                         "Interval": float(lg["iv"].median()), "CloseS": share * green, "GreenS": green,
+                         "Close": share >= BATTLE_CLOSE_SHARE})
+    return pd.DataFrame(rows, columns=cols)
+
+
+def _close_laps_from_lap_ends(laps_df: pd.DataFrame, t0=None, rc_df: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Fallback close laps from the gap to the car a place ahead at each lap's end (same columns)."""
+    cols = ["Driver", "Lap", "Ahead", "Share", "Interval", "CloseS", "GreenS", "Close"]
+    if laps_df is None or laps_df.empty or not {"Driver", "LapNumber", "Position", "Time"} <= set(laps_df.columns):
+        return pd.DataFrame(columns=cols)
+    gaps = _lap_gaps_to_car_ahead(laps_df)
+    ahead_of = _car_ahead_by_lap(laps_df)
+    neutral = _neutral_windows(rc_df, laps_df, t0)
+    pit = pd.Series(False, index=laps_df.index)
+    for c in ("PitInTime", "PitOutTime"):
+        if c in laps_df.columns:
+            pit |= laps_df[c].notna()
+    end_utc = _clock_to_utc(laps_df["Time"], t0) if t0 is not None else pd.Series(pd.NaT, index=laps_df.index)
+    rows = []
+    for i, r in laps_df.iterrows():
+        g, lap = gaps.get(i), r["LapNumber"]
+        if pd.isna(g) or pd.isna(lap) or lap < BATTLE_FIRST_LAP or pit.loc[i]:
+            continue
+        if pd.notna(end_utc.loc[i]) and _in_spans(np.array([np.datetime64(end_utc.loc[i])]), neutral)[0]:
+            continue
+        ahead = ahead_of.get((str(r["Driver"]), int(lap)))
+        if ahead is None:
+            continue
+        lt = pd.to_timedelta(r.get("LapTime"), errors="coerce")
+        green = float(lt.total_seconds()) if pd.notna(lt) else 0.0
+        close = float(g) <= BATTLE_GAP_S
+        rows.append({"Driver": str(r["Driver"]), "Lap": int(lap), "Ahead": ahead, "Share": float(close),
+                     "Interval": float(g), "CloseS": green if close else 0.0, "GreenS": green, "Close": close})
+    return pd.DataFrame(rows, columns=cols)
+
+
+def _detect_battles(close: pd.DataFrame, laps_df: pd.DataFrame, t0=None, rc_df: pd.DataFrame | None = None) -> pd.DataFrame:
+    """
+    Battles from close laps: Pair (sorted tuple), Start, End (laps), Laps, Ahead (at the
+    start), Behind (at the start), Swaps (changes of order during it), Outcome.
+    """
+    cols = ["Pair", "Start", "End", "Laps", "Ahead", "Behind", "Swaps", "Outcome"]
+    if close is None or close.empty:
+        return pd.DataFrame(columns=cols)
+    c = close[close["Close"]].copy()
+    c["Pair"] = [tuple(sorted((a, b))) for a, b in zip(c["Driver"], c["Ahead"])]
+    # one row per pair and lap: who was ahead on that lap
+    per = c.sort_values("Share", ascending=False).drop_duplicates(["Pair", "Lap"]).sort_values(["Pair", "Lap"])
+
+    order = {}            # (driver, lap) -> position, to judge the order after a battle
+    if {"Driver", "LapNumber", "Position"} <= set(laps_df.columns):
+        for d, l, p in laps_df[["Driver", "LapNumber", "Position"]].dropna().itertuples(index=False):
+            order[(str(d), int(l))] = int(p)
+    pit_laps = set()
+    for col in ("PitInTime", "PitOutTime"):
+        if col in laps_df.columns:
+            pit_laps |= {(str(d), int(l)) for d, l in laps_df.loc[laps_df[col].notna(), ["Driver", "LapNumber"]]
+                         .dropna().itertuples(index=False)}
+    last_lap = {str(d): int(l) for d, l in laps_df.groupby("Driver")["LapNumber"].max().dropna().items()}
+    retired = set(_retirement_starts(laps_df, t0)) if t0 is not None else set()
+    neutral_laps = set()
+    spans = _neutral_windows(rc_df, laps_df, t0)
+    if spans and "LapStartDate" in laps_df.columns:
+        st_ = pd.to_datetime(laps_df["LapStartDate"], utc=True, errors="coerce").dt.tz_localize(None)
+        inside = _in_spans(st_.to_numpy(dtype="datetime64[ns]"), spans)
+        neutral_laps = {int(l) for l, m in zip(laps_df["LapNumber"], inside) if m and pd.notna(l)}
+
+    rows = []
+    for pair, g in per.groupby("Pair"):
+        laps = g["Lap"].tolist()
+        aheads = g["Ahead"].tolist()
+        run_start = 0
+        for k in range(1, len(laps) + 1):
+            if k < len(laps) and laps[k] == laps[k - 1] + 1:
+                continue
+            seg_laps, seg_ahead = laps[run_start:k], aheads[run_start:k]
+            run_start = k
+            if len(seg_laps) < BATTLE_MIN_LAPS:
+                continue
+            a0 = seg_ahead[0]
+            b0 = pair[0] if pair[1] == a0 else pair[1]
+            end = seg_laps[-1]
+            swaps = sum(1 for x, y in zip(seg_ahead, seg_ahead[1:]) if x != y)
+            nxt = end + 1
+            pa, pb = order.get((a0, nxt)), order.get((b0, nxt))
+            if pa is not None and pb is not None and pb < pa:
+                outcome = "Pass"
+            elif any((d, l) in pit_laps for d in pair for l in (end, nxt)):
+                outcome = "Pit stop"
+            elif any(last_lap.get(d, 0) <= end for d in pair):
+                # one car's race ended with the battle: retired, or took the flag
+                stopped = [d for d in pair if last_lap.get(d, 0) <= end]
+                outcome = "Retirement" if any(d in retired for d in stopped) else "Finish"
+            elif nxt in neutral_laps:
+                outcome = "Safety Car"
+            else:
+                outcome = "Gap opened"
+            rows.append({"Pair": pair, "Start": seg_laps[0], "End": end, "Laps": len(seg_laps),
+                         "Ahead": a0, "Behind": b0, "Swaps": swaps, "Outcome": outcome})
+    if not rows:
+        return pd.DataFrame(columns=cols)
+    return pd.DataFrame(rows, columns=cols).sort_values(["Start", "Pair"]).reset_index(drop=True)
+
+
+def _detect_trains(close: pd.DataFrame) -> pd.DataFrame:
+    """DRS trains per lap: Lap, Leader, Cars (front to back), Length (cars incl. the leader)."""
+    cols = ["Lap", "Leader", "Cars", "Length"]
+    if close is None or close.empty:
+        return pd.DataFrame(columns=cols)
+    rows = []
+    for lap, g in close[close["Close"]].groupby("Lap"):
+        behind = {}                        # car ahead -> car right behind it (close)
+        for d, a in zip(g["Driver"], g["Ahead"]):
+            behind[a] = d
+        followers = set(behind.values())
+        for head in behind:
+            if head in followers:          # not the front of a chain
+                continue
+            chain, cur, seen = [head], head, {head}
+            while cur in behind and behind[cur] not in seen:
+                cur = behind[cur]
+                chain.append(cur)
+                seen.add(cur)
+            if len(chain) >= BATTLE_TRAIN_MIN:
+                rows.append({"Lap": int(lap), "Leader": head, "Cars": chain, "Length": len(chain)})
+    return pd.DataFrame(rows, columns=cols)
+
+
+def _battle_leaderboard(close: pd.DataFrame, battles: pd.DataFrame, trains: pd.DataFrame) -> pd.DataFrame:
+    """Per driver: CloseS (time within 1 s), Battles, Passes (in battles), TrainLaps (as follower), TrainLeads."""
+    drivers = sorted(set(close["Driver"]) | set(close["Ahead"])) if not close.empty else []
+    rows = []
+    for d in drivers:
+        mine = battles[[d in p for p in battles["Pair"]]] if not battles.empty else battles
+        passes = int(((mine["Outcome"] == "Pass") & (mine["Behind"] == d)).sum()) if not mine.empty else 0
+        t_laps = int(sum(d in cars[1:] for cars in trains["Cars"])) if not trains.empty else 0
+        t_leads = int((trains["Leader"] == d).sum()) if not trains.empty else 0
+        rows.append({"Driver": d, "CloseS": float(close.loc[close["Driver"] == d, "CloseS"].sum()),
+                     "Battles": len(mine), "Passes": passes, "TrainLaps": t_laps, "TrainLeads": t_leads})
+    out = pd.DataFrame(rows, columns=["Driver", "CloseS", "Battles", "Passes", "TrainLaps", "TrainLeads"])
+    return out.sort_values("CloseS", ascending=False).reset_index(drop=True)
+
+
+@st.cache_data(show_spinner=False, ttl=600)
+def _fetch_intervals(sess_k: str, _sess_obj) -> list[dict]:
+    """Raw OpenF1 intervals for a session (about 4 MB for a race); [] when none or unreachable."""
+    return _fetch_openf1_feed("intervals", sess_k, _sess_obj)
+
+
+@st.cache_data(show_spinner=False, ttl=3600)
+def _load_battles(sess_k: str, _sess_obj, laps_df: pd.DataFrame) -> dict:
+    """
+    Close laps, battles, DRS trains and the leaderboard for a session.
+
+    Returns {"close", "battles", "trains", "leaderboard", "source"}; source is
+    "intervals" (OpenF1 feed), "lap ends" (fallback) or "" when nothing usable.
+    """
+    t0 = _session_t0_utc(_sess_obj)
+    rc_df = _session_rc_df(_sess_obj)
+    close = _close_laps_from_intervals(_fetch_intervals(sess_k, _sess_obj), laps_df, t0, rc_df)
+    source = "intervals"
+    if close.empty:
+        close, source = _close_laps_from_lap_ends(laps_df, t0, rc_df), "lap ends"
+    if close.empty:
+        source = ""
+    battles = _detect_battles(close, laps_df, t0, rc_df)
+    trains = _detect_trains(close)
+    return {"close": close, "battles": battles, "trains": trains,
+            "leaderboard": _battle_leaderboard(close, battles, trains), "source": source}
