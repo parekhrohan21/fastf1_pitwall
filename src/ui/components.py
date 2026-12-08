@@ -4779,7 +4779,8 @@ def _render_battles_section(sess_k: str, sess_obj, laps_df: pd.DataFrame, sessio
     # Battle Gantt: empty filter = every driver with a battle; the selected drivers come first
     in_battles = sorted({d for p in battles["Pair"] for d in p}) if not battles.empty else []
     if in_battles:
-        st.markdown("**Battles per driver** (each battle appears on both drivers' rows)")
+        st.markdown("**Battles per driver** (each battle appears on both drivers' rows: upper half chasing "
+                    "the car ahead, lower half defending)")
         chosen = st.multiselect("Drivers", in_battles, default=[], format_func=fmt, placeholder="All drivers",
                                 key=f"bt_drv_{sess_k}")
         rows = chosen or ([d for d in (highlight_drivers or []) if d in in_battles]

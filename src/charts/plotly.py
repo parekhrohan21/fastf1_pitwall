@@ -3756,6 +3756,10 @@ def build_battle_gantt_fig(battles: pd.DataFrame | None, drivers: list[str] | No
     Gantt of battles: one row per driver, a bar per battle from its first to last
     close lap (drawn on both drivers' rows), coloured by outcome and labelled with
     the opponent. `drivers` limits and orders the rows (default: all, most battles on top).
+
+    Each row is split so overlapping battles stay readable: the upper half holds
+    battles where the driver started behind (chasing), the lower half where it
+    started ahead (defending).
     """
     if battles is None or battles.empty:
         return None
@@ -3764,7 +3768,7 @@ def build_battle_gantt_fig(battles: pd.DataFrame | None, drivers: list[str] | No
         for me in b.Pair:
             opp = b.Pair[1] if b.Pair[0] == me else b.Pair[0]
             rows.append({"Driver": me, "Opp": opp, "Start": b.Start, "End": b.End, "Laps": b.Laps,
-                         "Outcome": b.Outcome, "Ahead": b.Ahead})
+                         "Outcome": b.Outcome, "Ahead": b.Ahead, "Chasing": b.Behind == me})
     r = pd.DataFrame(rows)
     if drivers:
         r = r[r["Driver"].isin(drivers)]
@@ -3774,21 +3778,24 @@ def build_battle_gantt_fig(battles: pd.DataFrame | None, drivers: list[str] | No
     order = [d for d in order if d in set(r["Driver"])][::-1]   # first driver on top
     fig = go.Figure()
     for outcome, colour in BATTLE_OUTCOME_COLOURS.items():
-        g = r[r["Outcome"] == outcome]
-        if g.empty:
-            continue
-        fig.add_trace(go.Bar(
-            y=g["Driver"], x=g["End"] - g["Start"] + 1, base=g["Start"] - 0.5, orientation="h",
-            name=outcome, marker=dict(color=colour, line=dict(width=1, color="rgba(0,0,0,0.35)")),
-            text=g["Opp"], textposition="inside", insidetextanchor="middle",
-            customdata=g[["Opp", "Start", "End", "Laps", "Ahead"]].to_numpy(),
-            hovertemplate="%{y} vs %{customdata[0]}<br>Laps %{customdata[1]}–%{customdata[2]} "
-                          "(%{customdata[3]})<br>%{customdata[4]} ahead at the start<br>"
-                          + outcome + "<extra></extra>",
-        ))
+        for chasing in (True, False):
+            g = r[(r["Outcome"] == outcome) & (r["Chasing"] == chasing)]
+            if g.empty:
+                continue
+            role = "chasing" if chasing else "defending from"
+            fig.add_trace(go.Bar(
+                y=g["Driver"], x=g["End"] - g["Start"] + 1, base=g["Start"] - 0.5, orientation="h",
+                width=0.42, offset=0.02 if chasing else -0.44,   # upper half: chasing; lower: defending
+                name=outcome, legendgroup=outcome, showlegend=chasing or not (r["Outcome"] == outcome).loc[r["Chasing"]].any(),
+                marker=dict(color=colour, line=dict(width=1, color="rgba(0,0,0,0.35)")),
+                text=g["Opp"], textposition="inside", insidetextanchor="middle", textfont=dict(size=10),
+                customdata=g[["Opp", "Start", "End", "Laps"]].to_numpy(),
+                hovertemplate="%{y} " + role + " %{customdata[0]}<br>Laps %{customdata[1]}–%{customdata[2]} "
+                              "(%{customdata[3]})<br>" + outcome + "<extra></extra>",
+            ))
     fig.update_yaxes(type="category", categoryorder="array", categoryarray=order)
     fig.update_xaxes(title_text="Lap", gridcolor="rgba(128,128,128,0.18)")
-    fig.update_layout(barmode="overlay", height=140 + 26 * len(order), margin=dict(l=60, r=10, t=30, b=40),
+    fig.update_layout(barmode="overlay", height=140 + 40 * len(order), margin=dict(l=60, r=10, t=30, b=40),
                       legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0, font=dict(color=_OVERTAKE_TEXT)),
                       paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
     return fig
