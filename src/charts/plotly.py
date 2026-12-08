@@ -3843,13 +3843,18 @@ def add_battle_windows(fig: go.Figure, battles: pd.DataFrame | None, drivers: li
     """Shade the laps of every battle involving `drivers` on a lap-numbered chart; returns how many."""
     if fig is None or battles is None or battles.empty or not drivers:
         return 0
-    n = 0
-    for b in battles.itertuples(index=False):
+    n, last_end, top = 0, -1, True
+    for b in battles.sort_values(["Start", "End"]).itertuples(index=False):
         if not set(b.Pair) & set(drivers):
             continue
+        # A battle that overlaps the previous one gets its label at the bottom
+        # (alternating), so the two labels do not print over each other
+        top = not top if b.Start <= last_end else True
+        last_end = max(last_end, b.End)
         colour = BATTLE_OUTCOME_COLOURS.get(b.Outcome, "#8a8f98")
         fig.add_vrect(x0=b.Start - 0.5, x1=b.End + 0.5, fillcolor=colour, opacity=0.12, line_width=0, layer="below",
-                      annotation_text=f"{b.Pair[0]}–{b.Pair[1]}", annotation_position="top left",
+                      annotation_text=f"{b.Pair[0]}–{b.Pair[1]}",
+                      annotation_position="top left" if top else "bottom left",
                       annotation_font=dict(size=9, color=_OVERTAKE_TEXT))
         n += 1
     return n
