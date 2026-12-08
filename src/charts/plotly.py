@@ -3741,3 +3741,108 @@ def build_overtake_hotspots_fig(hotspots: pd.DataFrame | None, top_n: int = 10) 
     fig.update_layout(height=120 + 28 * len(h), margin=dict(l=10, r=10, t=10, b=40),
                       paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
     return fig
+
+
+# ── Battle & DRS Train Detector (#213) ────────────────────────────────────────
+# Outcome colours for battle bars; "Pass" stands out, neutral endings are grey.
+BATTLE_OUTCOME_COLOURS = {
+    "Pass": "#FF8700", "Gap opened": "#4C9BE8", "Pit stop": "#B07CC6",
+    "Safety Car": "#E8C547", "Finish": "#8a8f98", "Retirement": "#D9534F",
+}
+
+
+def build_battle_gantt_fig(battles: pd.DataFrame | None, drivers: list[str] | None = None) -> go.Figure | None:
+    """
+    Gantt of battles: one row per driver, a bar per battle from its first to last
+    close lap (drawn on both drivers' rows), coloured by outcome and labelled with
+    the opponent. `drivers` limits and orders the rows (default: all, most battles on top).
+    """
+    if battles is None or battles.empty:
+        return None
+    rows = []
+    for b in battles.itertuples(index=False):
+        for me in b.Pair:
+            opp = b.Pair[1] if b.Pair[0] == me else b.Pair[0]
+            rows.append({"Driver": me, "Opp": opp, "Start": b.Start, "End": b.End, "Laps": b.Laps,
+                         "Outcome": b.Outcome, "Ahead": b.Ahead})
+    r = pd.DataFrame(rows)
+    if drivers:
+        r = r[r["Driver"].isin(drivers)]
+    if r.empty:
+        return None
+    order = drivers or r["Driver"].value_counts().index.tolist()
+    order = [d for d in order if d in set(r["Driver"])][::-1]   # first driver on top
+    fig = go.Figure()
+    for outcome, colour in BATTLE_OUTCOME_COLOURS.items():
+        g = r[r["Outcome"] == outcome]
+        if g.empty:
+            continue
+        fig.add_trace(go.Bar(
+            y=g["Driver"], x=g["End"] - g["Start"] + 1, base=g["Start"] - 0.5, orientation="h",
+            name=outcome, marker=dict(color=colour, line=dict(width=1, color="rgba(0,0,0,0.35)")),
+            text=g["Opp"], textposition="inside", insidetextanchor="middle",
+            customdata=g[["Opp", "Start", "End", "Laps", "Ahead"]].to_numpy(),
+            hovertemplate="%{y} vs %{customdata[0]}<br>Laps %{customdata[1]}–%{customdata[2]} "
+                          "(%{customdata[3]})<br>%{customdata[4]} ahead at the start<br>"
+                          + outcome + "<extra></extra>",
+        ))
+    fig.update_yaxes(type="category", categoryorder="array", categoryarray=order)
+    fig.update_xaxes(title_text="Lap", gridcolor="rgba(128,128,128,0.18)")
+    fig.update_layout(barmode="overlay", height=140 + 26 * len(order), margin=dict(l=60, r=10, t=30, b=40),
+                      legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0, font=dict(color=_OVERTAKE_TEXT)),
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    return fig
+
+
+def build_drs_train_fig(trains: pd.DataFrame | None, last_lap: int | None = None) -> go.Figure | None:
+    """Bars per lap: cars in the longest DRS train (hover lists the train, front first)."""
+    if trains is None or trains.empty:
+        return None
+    t = trains.sort_values("Length", ascending=False).drop_duplicates("Lap").sort_values("Lap")
+    n = trains.groupby("Lap").size().reindex(t["Lap"]).to_numpy()
+    fig = go.Figure(go.Bar(
+        x=t["Lap"], y=t["Length"], marker_color="#4C9BE8",
+        customdata=[[" → ".join(c), k] for c, k in zip(t["Cars"], n)],
+        hovertemplate="Lap %{x}: %{y} cars<br>%{customdata[0]}<br>trains this lap: %{customdata[1]}<extra></extra>",
+    ))
+    fig.update_xaxes(title_text="Lap", range=[0.5, (last_lap or int(t["Lap"].max())) + 0.5],
+                     gridcolor="rgba(128,128,128,0.18)")
+    fig.update_yaxes(title_text="Cars in longest train", dtick=1, rangemode="tozero", automargin=True)
+    fig.update_layout(height=260, margin=dict(l=70, r=10, t=10, b=40),
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    return fig
+
+
+def build_close_time_fig(board: pd.DataFrame | None, top_n: int = 20) -> go.Figure | None:
+    """Horizontal bars: minutes each driver spent within 1 s of the car ahead (most on top)."""
+    if board is None or board.empty:
+        return None
+    b = board[board["CloseS"] > 0].head(top_n).iloc[::-1]
+    if b.empty:
+        return None
+    fig = go.Figure(go.Bar(
+        x=b["CloseS"] / 60, y=b["Driver"], orientation="h", marker_color="#FF8700",
+        text=[f"{s / 60:.1f} min · {n} battle{'' if n == 1 else 's'}" for s, n in zip(b["CloseS"], b["Battles"])], textposition="auto",
+        hovertemplate="%{y}: %{x:.1f} min within 1 s<extra></extra>",
+    ))
+    fig.update_xaxes(title_text="Minutes within 1 s of the car ahead", gridcolor="rgba(128,128,128,0.18)")
+    fig.update_yaxes(type="category")
+    fig.update_layout(height=120 + 24 * len(b), margin=dict(l=60, r=10, t=10, b=40),
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    return fig
+
+
+def add_battle_windows(fig: go.Figure, battles: pd.DataFrame | None, drivers: list[str]) -> int:
+    """Shade the laps of every battle involving `drivers` on a lap-numbered chart; returns how many."""
+    if fig is None or battles is None or battles.empty or not drivers:
+        return 0
+    n = 0
+    for b in battles.itertuples(index=False):
+        if not set(b.Pair) & set(drivers):
+            continue
+        colour = BATTLE_OUTCOME_COLOURS.get(b.Outcome, "#8a8f98")
+        fig.add_vrect(x0=b.Start - 0.5, x1=b.End + 0.5, fillcolor=colour, opacity=0.12, line_width=0, layer="below",
+                      annotation_text=f"{b.Pair[0]}–{b.Pair[1]}", annotation_position="top left",
+                      annotation_font=dict(size=9, color=_OVERTAKE_TEXT))
+        n += 1
+    return n
