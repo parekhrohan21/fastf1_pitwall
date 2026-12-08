@@ -68,6 +68,7 @@ sequence; the mapping is given in each record where one exists.
 | [036](#adr-036--widget-key-disambiguation-unindented-markdown-html-and-historical-weather-fallback) | Widget-key disambiguation, unindented Markdown HTML and historical weather fallback | #204, #205–#210 |
 | [037](#adr-037--team-radio-placed-on-laps-by-recording-time) | Team radio placed on laps by recording time | #211 |
 | [038](#adr-038--official-overtakes-filtered-to-on-track-passes-and-placed-by-corner) | Official overtakes filtered to on-track passes and placed by corner | #212 |
+| [039](#adr-039--battles-and-drs-trains-from-interval-samples-on-green-flag-laps) | Battles and DRS trains from interval samples on green-flag laps | #213 |
 
 ---
 
@@ -734,3 +735,29 @@ plus out-lap sector deltas $S_1, S_2, S_3$ against clean sector baselines. A sta
 - *Fetching OpenF1 `location` per pass*: exact, but one request per pass (hundreds per race at the 3 req/s limit).
 
 **Consequences & guardrails.** On the 2026 British GP the lap-timing estimate matched GPS to a median 31 m (same corner for 76% of passes); on the wet 2025 British GP the median was 144 m. On the 2024 British GP, 16 estimated points were 4–52 m from OpenF1's recorded location. Passes are logged at timing loops, so they cluster there and a hotspot names the corner nearest the loop. Race and Sprint only. `tests/test_overtakes.py` (16 tests).
+
+
+---
+
+## ADR-039 — Battles and DRS trains from interval samples on green-flag laps
+
+**Issue / PR:** #213 · `AGENT.md` Decision #56 · notes above `BATTLE_CLOSE_GAP_S` in `src/data/loader.py`
+
+**Context.** OpenF1's `intervals` feed gives each car's gap to the car ahead in race order about every 4 s (about 28,000 rows and 4 MB per race, one request). The leader never appears, and a lapped car's gap to the leader is text ("+1 LAP"), although its interval to the car ahead is still a number. Cars also run within 1 s of each other without racing: behind the Safety Car, on lap 1 after the standing start, and when one of them is in the pit lane.
+
+**Decision.**
+1. For each driver and lap, the car ahead is the one a place higher at the end of that lap (same lap number). Take the driver's interval samples inside the lap's UTC window.
+2. Drop samples during a Safety Car (deployed → restart lap start), VSC (deployed → "VSC ENDING" + 15 s), red flag (→ first lap start after the pit exit opens) and either car's pit window (pit entry − 5 s → pit exit + 10 s). Skip lap 1.
+3. A lap is *close* if at least half its remaining samples are ≤ 1.0 s. Time within 1 s = the close share × the lap's green-flag time.
+4. A *battle* is the same pair close on 2+ consecutive laps (either car ahead). Its outcome comes from the order on the lap after it: Pass if swapped; else Pit stop, Finish / Retirement (the retirement rule of ADR-038), Safety Car (a neutral span overlaps that lap, timed by the leader), or Gap opened.
+5. A *DRS train* is, on each lap, a chain of 3+ cars each close behind the next; the front car is its leader.
+6. With no `intervals` (pre-2023 or unavailable), judge each lap on its lap-end gap (`Time` difference to the car one place ahead).
+
+**Maths & logic.** For driver $i$ on lap $n$ with green samples $g_1, \dots, g_k$: $\text{share}_{i,n} = \frac{1}{k}\sum_j [g_j \le 1.0]$, close if $\text{share}_{i,n} \ge 0.5$; time within 1 s $= \text{share}_{i,n} \cdot T_{lap} \cdot \frac{k}{K}$, where $K$ is the lap's sample count before filtering.
+
+**Alternatives & trade-offs.**
+- *Lap-end gaps only*: one sample per lap, so a car that is close all lap but drops back at the line is missed. Kept as the fallback; on the 2026 British GP it found 26 battles against 33 from intervals, and 59 against 61 at São Paulo.
+- *Any sample within 1 s*: the 4 s sampling makes brief moments count as a whole close lap.
+- *Using the feed's own order for "car ahead"*: it changes mid-lap during passes and pit stops; the lap-end order matches the outcome rule.
+
+**Consequences & guardrails.** On real 2026 races the detector found 33 (British) and 61 (São Paulo) battles, with trains of up to 4 and 7 cars once lap 1 is skipped. A race that ends behind the Safety Car shows no battles at the end. The 1.0 s threshold is `BATTLE_CLOSE_GAP_S`, kept separate from #157's 0.8 s `BATTLE_GAP_S` (a shared name once silently changed the Clean / Dirty Air zones). Race and Sprint only. `tests/test_battles.py` (18 tests).
