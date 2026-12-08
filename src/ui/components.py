@@ -40,7 +40,7 @@ from src.data.loader import (
     _build_corner_geometry_cached, _compare_corner_lines, _build_microsector_delta_cached,
     _build_launch_analysis_data, _load_team_radio,
     _load_overtakes, _overtake_tables,
-    _load_battles, BATTLE_GAP_S, BATTLE_MIN_LAPS, BATTLE_TRAIN_MIN
+    _load_battles, BATTLE_CLOSE_GAP_S, BATTLE_MIN_LAPS, BATTLE_TRAIN_MIN
 )
 from src.charts.plotly import (
     _lap_history_fig, _fuel_pace_fig, _stint_fig, _gap_chart_fig,
@@ -4789,7 +4789,7 @@ def _render_battles_section(sess_k: str, sess_obj, laps_df: pd.DataFrame, sessio
         if gfig is not None:
             st.plotly_chart(gfig, width="stretch", key=f"battle_gantt_{sess_k}", config={"displayModeBar": False})
     else:
-        st.caption(f"No two cars stayed within {BATTLE_GAP_S:.0f} s of each other for {BATTLE_MIN_LAPS} laps in a row.")
+        st.caption(f"No two cars stayed within {BATTLE_CLOSE_GAP_S:.0f} s of each other for {BATTLE_MIN_LAPS} laps in a row.")
 
     col_t, col_c = st.columns([3, 2])
     with col_t:
@@ -4822,7 +4822,7 @@ def _render_battles_section(sess_k: str, sess_obj, laps_df: pd.DataFrame, sessio
 
     if data["source"] == "intervals":
         src = ("Source: OpenF1 intervals (a gap to the car ahead about every 4 s). A lap is close when at least "
-               f"half of its samples are within {BATTLE_GAP_S:.0f} s.")
+               f"half of its samples are within {BATTLE_CLOSE_GAP_S:.0f} s.")
     else:
         src = ("Source: lap end times (no OpenF1 intervals for this session, e.g. before 2023), so each lap is "
                "judged on one gap, taken at the finish line.")

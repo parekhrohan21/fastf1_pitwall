@@ -9567,8 +9567,9 @@ def _load_overtakes(sess_k: str, _sess_obj, laps_df: pd.DataFrame, ref_tel: pd.D
 # Step 1 — close laps. For each driver and lap: the car ahead is the one a place
 # higher at the end of that lap (same lap number). The lap is "close" when at
 # least BATTLE_CLOSE_SHARE of its green-flag interval samples are within
-# BATTLE_GAP_S. Samples during Safety Car, VSC or red flag periods, or while
-# either car is in the pit lane, are dropped (cars bunch up behind the Safety Car
+# BATTLE_CLOSE_GAP_S (1.0 s, DRS range; not the 0.8 s BATTLE_GAP_S that splits
+# Clean / Dirty Air in #157). Samples during Safety Car, VSC or red flag periods,
+# or while either car is in the pit lane, are dropped (cars bunch up behind the Safety Car
 # and in pit stops without fighting). Time within 1 s is the close share of the
 # lap's green-flag time.
 # Fallback (no feed, e.g. before 2023): the gap at the end of each lap to the car
@@ -9584,7 +9585,7 @@ def _load_overtakes(sess_k: str, _sess_obj, laps_df: pd.DataFrame, ref_tel: pd.D
 #
 # Step 3 — DRS trains. On each lap, chains of BATTLE_TRAIN_MIN cars or more where
 # each car had a close lap behind the next; the car at the front is the leader.
-BATTLE_GAP_S = 1.0          # within this of the car ahead counts as close (DRS range)
+BATTLE_CLOSE_GAP_S = 1.0    # within this of the car ahead counts as close (DRS range)
 BATTLE_CLOSE_SHARE = 0.5    # share of a lap's green samples that must be close
 BATTLE_MIN_LAPS = 2         # consecutive close laps that make a battle
 BATTLE_TRAIN_MIN = 3        # cars in a chain that make a DRS train
@@ -9679,8 +9680,9 @@ def _close_laps_from_intervals(raw, laps_df: pd.DataFrame, t0, rc_df: pd.DataFra
         t = g["utc"].to_numpy(dtype="datetime64[ns]")
         # which lap each sample belongs to (-1 = before the first lap)
         idx = np.searchsorted(win["start"].to_numpy(dtype="datetime64[ns]"), t, side="right") - 1
-        keep = (idx >= 0) & (t <= win["end"].to_numpy(dtype="datetime64[ns]")[np.clip(idx, 0, None)])
-        keep &= ~_in_spans(t, neutral) & ~_in_spans(t, pits.get(drv, []))
+        in_lap = (idx >= 0) & (t <= win["end"].to_numpy(dtype="datetime64[ns]")[np.clip(idx, 0, None)])
+        per_lap = pd.Series(idx[in_lap]).value_counts()        # all samples per lap, before filtering
+        keep = in_lap & ~_in_spans(t, neutral) & ~_in_spans(t, pits.get(drv, []))
         g = g.assign(li=idx)[keep]
         for li, lg in g.groupby("li"):
             lap = int(win["lap"].iloc[li])
@@ -9691,9 +9693,10 @@ def _close_laps_from_intervals(raw, laps_df: pd.DataFrame, t0, rc_df: pd.DataFra
             lg = lg[~_in_spans(lt, pits.get(ahead, []))]      # the car ahead's pit stop is not a battle
             if len(lg) < 3:
                 continue
-            share = float((lg["iv"] <= BATTLE_GAP_S).mean())
+            share = float((lg["iv"] <= BATTLE_CLOSE_GAP_S).mean())
+            # green-flag time on this lap: the lap's length times the share of its samples kept
             green = float((win["end"].iloc[li] - win["start"].iloc[li]).total_seconds()) * len(lg) / max(
-                len(g[g["li"] == li]), 1)
+                int(per_lap.get(li, len(lg))), 1)
             rows.append({"Driver": drv, "Lap": lap, "Ahead": ahead, "Share": share,
                          "Interval": float(lg["iv"].median()), "CloseS": share * green, "GreenS": green,
                          "Close": share >= BATTLE_CLOSE_SHARE})
@@ -9725,7 +9728,7 @@ def _close_laps_from_lap_ends(laps_df: pd.DataFrame, t0=None, rc_df: pd.DataFram
             continue
         lt = pd.to_timedelta(r.get("LapTime"), errors="coerce")
         green = float(lt.total_seconds()) if pd.notna(lt) else 0.0
-        close = float(g) <= BATTLE_GAP_S
+        close = float(g) <= BATTLE_CLOSE_GAP_S
         rows.append({"Driver": str(r["Driver"]), "Lap": int(lap), "Ahead": ahead, "Share": float(close),
                      "Interval": float(g), "CloseS": green if close else 0.0, "GreenS": green, "Close": close})
     return pd.DataFrame(rows, columns=cols)
@@ -9758,9 +9761,12 @@ def _detect_battles(close: pd.DataFrame, laps_df: pd.DataFrame, t0=None, rc_df: 
     neutral_laps = set()
     spans = _neutral_windows(rc_df, laps_df, t0)
     if spans and "LapStartDate" in laps_df.columns:
+        # a lap is neutral if any SC / VSC / red flag span overlaps it (first car's start to the next lap's)
         st_ = pd.to_datetime(laps_df["LapStartDate"], utc=True, errors="coerce").dt.tz_localize(None)
-        inside = _in_spans(st_.to_numpy(dtype="datetime64[ns]"), spans)
-        neutral_laps = {int(l) for l, m in zip(laps_df["LapNumber"], inside) if m and pd.notna(l)}
+        starts = st_.groupby(laps_df["LapNumber"]).min().dropna().sort_index()
+        ends = starts.shift(-1).fillna(starts.iloc[-1] + pd.Timedelta(seconds=RADIO_FALLBACK_LAP_S)) if len(starts) else starts
+        neutral_laps = {int(l) for l, a, b in zip(starts.index, starts, ends)
+                        if any(x < b and y > a for x, y in spans)}
 
     rows = []
     for pair, g in per.groupby("Pair"):
