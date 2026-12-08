@@ -39,7 +39,8 @@ from src.data.loader import (
     DNA_AXES, _calculate_driving_style_dna,
     _build_corner_geometry_cached, _compare_corner_lines, _build_microsector_delta_cached,
     _build_launch_analysis_data, _load_team_radio,
-    _load_overtakes, _overtake_tables
+    _load_overtakes, _overtake_tables,
+    _load_battles, BATTLE_GAP_S, BATTLE_MIN_LAPS, BATTLE_TRAIN_MIN
 )
 from src.charts.plotly import (
     _lap_history_fig, _fuel_pace_fig, _stint_fig, _gap_chart_fig,
@@ -52,7 +53,8 @@ from src.charts.plotly import (
     build_latent_space_projection_fig, build_strategy_timeline_fig, build_deg_matrix_fig,
     build_driving_style_dna_fig, build_corner_geometry_fig, build_microsector_streamgraph_fig,
     build_launch_analysis_fig, build_team_radio_fig,
-    build_overtake_map_fig, build_overtake_hotspots_fig
+    build_overtake_map_fig, build_overtake_hotspots_fig,
+    build_battle_gantt_fig, build_drs_train_fig, build_close_time_fig
 )
 # CHANGE (#203): Defer importing src.charts.video (Pillow / imageio) until _render_brag_video_section runs.
 
@@ -4735,3 +4737,94 @@ def _render_overtakes_section(sess_k: str, sess_obj, laps_df: pd.DataFrame, sess
            "about 50 m, more in wet or Safety Car laps. " if estimated else "Positions come from the car's GPS at the moment of the pass. ")
         + "A pass is left out when either car was in the pit lane or the car passed was retiring."
     )
+
+
+def _render_battles_section(sess_k: str, sess_obj, laps_df: pd.DataFrame, session_type: str = "",
+                            highlight_drivers: list | None = None, fmt_func=None) -> None:
+    """Render battles (two cars within 1 s for 2+ laps), DRS trains and time within 1 s (Race / Sprint only)."""
+    code = str(session_type).upper()
+    if code not in {"R", "S", "RACE", "SPRINT"}:
+        st.info("ℹ️ Battles and DRS trains are detected for Races and Sprints only.")
+        return
+    fmt = fmt_func if callable(fmt_func) else str
+    data = _load_battles(sess_k, sess_obj, laps_df)
+    battles, trains, board = data["battles"], data["trains"], data["leaderboard"]
+    if not data["source"]:
+        st.info("ℹ️ No gap data for this session: OpenF1 intervals are missing and the lap times have no "
+                "positions to fall back on.")
+        return
+
+    n_pass = int((battles["Outcome"] == "Pass").sum()) if not battles.empty else 0
+    top = board.iloc[0] if not board.empty and board["CloseS"].iloc[0] > 0 else None
+    longest = trains.loc[trains["Length"].idxmax()] if not trains.empty else None
+    cards = [
+        ("Battles", f"{len(battles)}", f"{n_pass} ended in a pass"),
+        ("Longest battle", f"{int(battles['Laps'].max())} laps" if not battles.empty else "—",
+         (lambda b: f"{fmt(b.Pair[0])} vs {fmt(b.Pair[1])}, laps {b.Start}–{b.End}")(
+             battles.loc[battles["Laps"].idxmax()]) if not battles.empty else "no battles"),
+        ("Most time within 1 s", fmt(top["Driver"]) if top is not None else "—",
+         f"{top['CloseS'] / 60:.1f} min" if top is not None else ""),
+        ("DRS trains", f"{trains['Lap'].nunique()} laps" if not trains.empty else "none",
+         f"longest {int(longest['Length'])} cars behind {fmt(longest['Leader'])} (lap {int(longest['Lap'])})"
+         if longest is not None else f"no {BATTLE_TRAIN_MIN}+ car chains"),
+    ]
+    for col, (title, value, sub) in zip(st.columns(4), cards):
+        col.markdown(
+            f"<div class='metric-card' style='margin-bottom:14px;'><div class='metric-label'>{title}</div>"
+            f"<div class='metric-value' style='font-size: clamp(16px, 2vw, 22px);'>{value}</div>"
+            f"<div style='font-size:11px; opacity:0.7; margin-top:2px;'>{sub}</div></div>",
+            unsafe_allow_html=True,
+        )
+
+    # Battle Gantt: empty filter = every driver with a battle; the selected drivers come first
+    in_battles = sorted({d for p in battles["Pair"] for d in p}) if not battles.empty else []
+    if in_battles:
+        st.markdown("**Battles per driver** (each battle appears on both drivers' rows)")
+        chosen = st.multiselect("Drivers", in_battles, default=[], format_func=fmt, placeholder="All drivers",
+                                key=f"bt_drv_{sess_k}")
+        rows = chosen or ([d for d in (highlight_drivers or []) if d in in_battles]
+                          + [d for d in board["Driver"] if d in in_battles and d not in (highlight_drivers or [])])
+        gfig = build_battle_gantt_fig(battles, rows)
+        if gfig is not None:
+            st.plotly_chart(gfig, width="stretch", key=f"battle_gantt_{sess_k}", config={"displayModeBar": False})
+    else:
+        st.caption(f"No two cars stayed within {BATTLE_GAP_S:.0f} s of each other for {BATTLE_MIN_LAPS} laps in a row.")
+
+    col_t, col_c = st.columns([3, 2])
+    with col_t:
+        st.markdown("**DRS trains** (longest chain of cars each within 1 s of the next)")
+        laps_known = pd.to_numeric(laps_df.get("LapNumber"), errors="coerce").dropna()
+        tfig = build_drs_train_fig(trains, int(laps_known.max()) if not laps_known.empty else None)
+        if tfig is not None:
+            st.plotly_chart(tfig, width="stretch", key=f"drs_train_{sess_k}", config={"displayModeBar": False})
+        else:
+            st.caption(f"No chains of {BATTLE_TRAIN_MIN} or more close cars on any lap.")
+    with col_c:
+        st.markdown("**Time within 1 s of the car ahead**")
+        cfig = build_close_time_fig(board)
+        if cfig is not None:
+            st.plotly_chart(cfig, width="stretch", key=f"close_time_{sess_k}", config={"displayModeBar": False})
+
+    if not battles.empty:
+        with st.expander(f"All {len(battles)} battles"):
+            tbl = battles.assign(
+                Battle=[f"{fmt(b)} behind {fmt(a)}" for a, b in zip(battles["Ahead"], battles["Behind"])],
+                Lapspan=[f"{s}–{e}" for s, e in zip(battles["Start"], battles["End"])],
+            )[["Battle", "Lapspan", "Laps", "Swaps", "Outcome"]].rename(
+                columns={"Lapspan": "Laps (from–to)", "Laps": "Close laps", "Swaps": "Order changes during it"})
+            st.dataframe(tbl, width="stretch", hide_index=True)
+    lb = board.assign(Driver=board["Driver"].map(fmt), CloseS=(board["CloseS"] / 60).round(1)).rename(columns={
+        "CloseS": "Minutes within 1 s", "Passes": "Battles won by passing", "TrainLaps": "Laps stuck in a train",
+        "TrainLeads": "Laps leading a train"})
+    st.markdown("**Leaderboard**")
+    st.dataframe(lb, width="stretch", hide_index=True)
+
+    if data["source"] == "intervals":
+        src = ("Source: OpenF1 intervals (a gap to the car ahead about every 4 s). A lap is close when at least "
+               f"half of its samples are within {BATTLE_GAP_S:.0f} s.")
+    else:
+        src = ("Source: lap end times (no OpenF1 intervals for this session, e.g. before 2023), so each lap is "
+               "judged on one gap, taken at the finish line.")
+    st.caption(src + f" A battle is {BATTLE_MIN_LAPS}+ close laps in a row between the same two cars; its outcome "
+               "comes from the order on the lap after. Lap 1, Safety Car, VSC and red-flag periods and pit stops "
+               "are left out.")
