@@ -4739,6 +4739,11 @@ def _render_overtakes_section(sess_k: str, sess_obj, laps_df: pd.DataFrame, sess
     )
 
 
+# CHANGE (#213): Battle & DRS Train Detector. Cards, a battle Gantt (upper half of
+# each row: chasing the car ahead; lower half: defending), the longest DRS train
+# per lap, minutes within 1 s, a battle table and the leaderboard. The data comes
+# from _load_battles (OpenF1 intervals, or lap-end gaps before 2023); the caption
+# names the source so a fallback result is never mistaken for the 4 s feed.
 def _render_battles_section(sess_k: str, sess_obj, laps_df: pd.DataFrame, session_type: str = "",
                             highlight_drivers: list | None = None, fmt_func=None) -> None:
     """Render battles (two cars within 1 s for 2+ laps), DRS trains and time within 1 s (Race / Sprint only)."""
