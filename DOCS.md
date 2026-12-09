@@ -253,9 +253,14 @@ def load_session(year, gp, session_type, load_telemetry=True): ...
 | `_build_dirty_air_analysis(sess_k, laps_df, driver)` | `sess_key, laps_df, driver` |
 | `_build_gap_data(sess_k, laps_df)` | `sess_key, laps_df` |
 | `_build_position_data(sess_k, laps_df)` | `sess_key, laps_df` |
+| `_fetch_team_radio(sess_k, _sess_obj)` · `_fetch_overtakes(sess_k, _sess_obj)` · `_fetch_intervals(sess_k, _sess_obj)` | `sess_key` (`ttl=600`; raw OpenF1 feed via `_fetch_openf1_feed`) |
+| `_load_overtakes(sess_k, _sess_obj, laps_df, ref_tel, corners_df)` | `"{sess_key}\|{reference lap}", laps_df, ref_tel, corners_df` |
+| `_load_battles(sess_k, _sess_obj, laps_df)` | `sess_key, laps_df` |
 | `_get_telemetry_for_map(lap, driver, sess_k)` | `driver, lap_num, sess_key` |
 
 `sess_key` is a string formatted as `"{year}_{gp}_{session_type}"` (e.g. `"2025_British Grand Prix_R"`).
+
+**Per-session OpenF1 feeds (#211–#213):** `team_radio`, `overtakes` and `intervals` are fetched by one helper, `_fetch_openf1_feed(endpoint, sess_k, sess_obj)`. It finds the OpenF1 `session_key` (directly on free-API sessions; FastF1 sessions are matched by start time within 3 h) and requests `/{endpoint}?session_key=…`. The response is written to the `./cache` disk cache only when the session started more than `RADIO_SETTLED_H` (6) hours ago, so a feed read during a live session (which may be partial, or HTTP 401) is never frozen on disk; the `@st.cache_data(ttl=600)` wrappers re-fetch it every 10 minutes meanwhile. Any failure returns `[]`, and each section shows its own "no data" message. `_load_team_radio` is not cached itself: building the timeline from the cached feed is cheap.
 
 **`_all_laps` pattern (cache isolation fix):**
 `_all_laps` is extracted immediately after session validation and passed to every data-builder as `laps_df: pd.DataFrame`.
@@ -564,6 +569,8 @@ render_summary()                 ← Driver banner, metrics, tyre, weather
 render_session_stats()           ← Session Statistics (Grid, Finish, Pace, Speed)
         │
 _lap_history_fig()               ← Lap Time History (Plotly) + compound multiselect filter
+                                   + optional "Mark battles" shading via add_battle_windows (#213,
+                                   single Race / Sprint only)
         │
 _fuel_pace_fig()                 ← Fuel-Adjusted Pace (Plotly, dual traces)
         │
@@ -649,7 +656,7 @@ Each chart section follows the same pattern:
 | Chart / Table | Library | Builder function | Figure/Render function | Key data source |
 |---|---|---|---|---|
 | Session Statistics | HTML | — (inline) | `render_session_stats` | `sess.get_driver()`, `laps_df` |
-| Lap Time History | Plotly | `_build_lap_history` | `_lap_history_fig` | `laps_df` filtered by driver — compound multiselect filter applied before render |
+| Lap Time History | Plotly | `_build_lap_history` (+ `_load_battles` when **Mark battles** is ticked) | `_lap_history_fig` + `add_battle_windows` | `laps_df` filtered by driver — compound multiselect filter applied before render; battle windows of the selected driver(s) shaded by outcome (#213) |
 | Fuel-Adjusted Pace | Plotly | `_build_fuel_adjusted` | `_fuel_pace_fig` | `laps_df` filtered by driver |
 | Fuel-Corrected Qualifying Sim | HTML | `_build_fuel_sim_leaderboard` | `_render_fuel_sim_leaderboard` | `laps_df` |
 | Tyre Stint Timeline | Plotly | `_build_stints` | `_stint_fig` | `laps_df` filtered by driver |
@@ -1045,6 +1052,10 @@ Run this after any significant change:
 - [ ] Delta card shows green (≤0.05s) or red (>0.05s) colour correctly
 - [ ] Gap to Leader chart renders
 - [ ] Race Position chart renders (Race/Sprint sessions only)
+- [ ] Lap Time History **Mark battles** checkbox (single Race/Sprint) shades the selected drivers' battles with staggered labels
+- [ ] Official Overtake Map shows passes on the circuit, the corner ranking and the per-driver table (Race/Sprint, 2023+)
+- [ ] Battle & DRS Train Detector shows 4 cards, the chasing/defending Gantt, DRS trains per lap, minutes within 1 s and the leaderboard; its caption names the source (intervals or lap ends)
+- [ ] Team Radio timeline and audio players render for a 2023+ session with radio
 - [ ] Track Map renders with speed colours, inputs map, corner analysis (4 subplots), race replay, and traction & exit profiles
 - [ ] Dark mode toggle switches all backgrounds including top bar
 - [ ] Light mode toggle reverses all backgrounds
@@ -1263,7 +1274,7 @@ The **Multi-Driver Grid Analysis & Heatmaps** module (`src/data/loader.py`, `src
 The **Post-Race Debrief Exporter** (`src/ui/components.py`, `app.py`) enables the automated generation of printable broadcast-style reports.
 
 ### Architecture Overview
-- **Chart Collection (`_export_figs`)**: Key Plotly figures (Lap Time History, Tyre Stints, Gap to Leader, Position History) are saved to an `_export_figs` dictionary within `app.py` after being rendered.
+- **Chart Collection (`_export_figs`)**: Key Plotly figures (Lap Time History, Tyre Stints, Gap to Leader, Position History) are saved to an `_export_figs` dictionary within `app.py` after being rendered. Lap Time History is stored after the optional battle shading (#213), so the PDF shows battle windows when **Mark battles** is ticked.
 - **Image Conversion (`kaleido`)**: In the `_build_pdf_report` function, each captured Plotly figure is rasterized into a high-resolution PNG using the `fig.to_image()` method powered by the `kaleido` engine.
 - **PDF Generation (`fpdf2`)**: The `FPDF` class is used to compile these static PNGs into a paginated document layout, featuring custom title headers and automatic page breaking.
 - **User Interface**: `render_export_section` surfaces a Streamlit `st.download_button` in the sidebar allowing the user to seamlessly generate and download the report client-side.
