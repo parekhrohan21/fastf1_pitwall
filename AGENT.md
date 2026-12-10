@@ -453,6 +453,8 @@ When modifying session loading or accessing session attributes, you must impleme
 
 - **Requests Monkey-Patching Caching Compatibility**: When monkey-patching `requests` (e.g., to bypass CloudFront blocks via `curl_cffi`), the returned custom `Response` objects must mock the `raw` attribute using a local `MockRaw` class. If `resp.raw` is `None` or lacks essential properties, `requests_cache` will crash during serialization with `AttributeError: 'NoneType' object has no attribute '_request_url'`.
 
+- **Explain New Sections In The App**: A new analysis section opens with a collapsed `st.expander("ℹ️ How to read this")` (what the chart shows, what is counted or left out, the data's limits), and its filters carry `help=` tooltips, as in the Team Radio, Overtake Map and Battle & DRS Train sections (#211–#213). Build numbers in that text from the module constants (e.g. `BATTLE_CLOSE_GAP_S`) rather than typing them, and add a landing-page tile when the section is a headline feature.
+
 ---
 
 ### Commit message convention
