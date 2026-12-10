@@ -114,7 +114,7 @@ Browser interaction
         ├─ 4. Constants & helpers defined
         ├─ 5. Sidebar rendered (year/GP/session selectors, load button)
         ├─ 6. Session state checked → load session if Load button pressed
-        ├─ 7. Landing screen shown if session not loaded → st.stop()
+        ├─ 7. Landing screen shown if session not loaded (welcome card, 6 feature tiles) → st.stop()
         ├─ 8. Session Info Header rendered (_session_info_header)
         ├─ 9. Driver & lap selectors rendered
         ├─ 10. Telemetry fetched (session_state cache)
@@ -1059,6 +1059,8 @@ Run this after any significant change:
 - [ ] Track Map renders with speed colours, inputs map, corner analysis (4 subplots), race replay, and traction & exit profiles
 - [ ] Dark mode toggle switches all backgrounds including top bar
 - [ ] Light mode toggle reverses all backgrounds
+- [ ] Landing page (nothing loaded) shows six feature tiles in a 2×3 grid, including overtakes & battles and team radio
+- [ ] Team Radio, Overtake Map and Battle & DRS Train sections each open with a collapsed **ℹ️ How to read this** guide, and their filters show tooltips
 
 
 
@@ -1134,6 +1136,7 @@ Every resolved GitHub issue and pull request in the repository is logged below i
 > [!NOTE]
 > **GitHub ID Numbering**: GitHub utilizes a single, unified auto-incrementing ID counter for both **Issues** and **Pull Requests**. IDs between #85 and #100 (e.g. #86–#99) represent feature and documentation Pull Requests opened during development.
 
+- **In-app help for #211–#213** (commits `c5f2e26`, `9fdabdb`): The landing welcome card gained two tiles (overtake map & battles; team radio & race control). `_render_team_radio_section`, `_render_overtakes_section` and `_render_battles_section` each open with a collapsed `st.expander("ℹ️ How to read this")` (the battle guide reads its thresholds from `BATTLE_CLOSE_GAP_S`, `BATTLE_MIN_LAPS` and `BATTLE_TRAIN_MIN`, so it stays correct if they change), and their filters plus Lap Time History's **Mark battles** checkbox carry `help=` tooltips.
 - **Issue #213** (`feat: Battle & DRS Train Detector from car-to-car intervals`): Added a shared `_fetch_openf1_feed`, plus `_fetch_intervals`, `_neutral_windows`, `_car_ahead_by_lap`, `_close_laps_from_intervals`, `_close_laps_from_lap_ends`, `_detect_battles`, `_detect_trains`, `_battle_leaderboard` and `_load_battles` to `src/data/loader.py`; `build_battle_gantt_fig`, `build_drs_train_fig`, `build_close_time_fig` and `add_battle_windows` to `src/charts/plotly.py`; `_render_battles_section` to `src/ui/components.py`; the `_frag_battles` fragment and a **Mark battles** option on Lap Time History to `app.py`; and 18 tests in `tests/test_battles.py`.
 - **Issue #212** (`feat: Official Overtake Map & Per-Corner Overtaking Hotspots`): Added `_fetch_overtakes`, `_classify_overtakes`, `_locate_overtakes`, `_overtake_tables` and `_load_overtakes` (plus shared `_session_t0_utc` / `_session_rc_df`) to `src/data/loader.py`, `build_overtake_map_fig` and `build_overtake_hotspots_fig` to `src/charts/plotly.py`, `_render_overtakes_section` to `src/ui/components.py`, the `_frag_overtakes` fragment to `app.py`, and 16 tests in `tests/test_overtakes.py`.
 - **Issue #211** (`feat: Team Radio Timeline & Playback`): Added the radio helpers (`_fetch_team_radio`, `_build_team_radio`, `_map_utc_to_lap`, `_radio_events`, `_load_team_radio`) to `src/data/loader.py`, `build_team_radio_fig` to `src/charts/plotly.py`, `_render_team_radio_section` to `src/ui/components.py`, the `_frag_team_radio` fragment to `app.py`, and 29 tests in `tests/test_team_radio.py`.
