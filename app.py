@@ -925,7 +925,10 @@ else:
     # sessions' lap numbers do not line up. Off by default to keep the chart clean.
     if sess2 is None and str(getattr(sess, "name", "")).upper() in {"RACE", "SPRINT"}:
         if st.checkbox("Mark battles (laps within 1 s of the same car, coloured by outcome)",
-                       value=False, key="lap_hist_battles"):
+                       value=False, key="lap_hist_battles",
+                       help="Shades every battle of the selected driver(s): 2+ laps in a row within 1 s of "
+                            "the same car. Orange = ended in a pass, blue = gap opened, purple = pit stop, "
+                            "yellow = Safety Car. Details in the Battle & DRS Train Detector section."):
             _hist_battles = _load_battles(sess_key, sess, _all_laps1)["battles"]
             _hist_drivers = [driver1] + ([driver2] if compare and driver2 else [])
             if add_battle_windows(_lap_hist_fig_obj, _hist_battles, _hist_drivers) == 0:

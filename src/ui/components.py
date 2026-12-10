@@ -4569,6 +4569,16 @@ def _render_team_radio_section(sess_k: str, sess_obj, laps_df: pd.DataFrame,
                 "and qualifying sessions have none, and the feed can be closed while a session is live.")
         return
 
+    # In-app guide (collapsed): what the timeline shows and its limits
+    with st.expander("ℹ️ How to read this"):
+        st.markdown(
+            "- Each dot is a radio clip F1 broadcast, placed on the lap it was recorded and coloured by driver. "
+            "Hover for the time; the number matches the player below.\n"
+            "- Vertical lines mark Safety Car, VSC and red flag starts, so you can hear what teams said around them.\n"
+            "- Players are shown 8 at a time; use **Clips page** to move through the rest.\n"
+            "- Only broadcast clips exist (2023 onwards), and a clip recorded near the line can be one lap out."
+        )
+
     # 2. Build driver multiselect + lap-range slider (defaults to selected drivers, or everyone if silent)
     fmt = fmt_func if callable(fmt_func) else str
     drivers = sorted(clips["Driver"].unique().tolist())
@@ -4577,12 +4587,15 @@ def _render_team_radio_section(sess_k: str, sess_obj, laps_df: pd.DataFrame,
     with col_d:
         # The key includes the selection so changing Driver 1/2 resets the filter
         chosen = st.multiselect("Drivers", drivers, default=picked or drivers, format_func=fmt,
-                                key=f"radio_drv_{sess_k}_{'_'.join(map(str, highlight_drivers))}")
+                                key=f"radio_drv_{sess_k}_{'_'.join(map(str, highlight_drivers))}",
+                                help="Drivers whose clips appear on the timeline and in the players. "
+                                     "Starts with the selected driver(s), or everyone if they have no clips.")
     lap_lo, lap_hi = int(clips["lap"].min()), int(clips["lap"].max())
     lap_range = (lap_lo, lap_hi)
     with col_l:
         if lap_lo < lap_hi:   # a slider needs two different ends
-            lap_range = st.slider("Lap range", lap_lo, lap_hi, (lap_lo, lap_hi), key=f"radio_laps_{sess_k}")
+            lap_range = st.slider("Lap range", lap_lo, lap_hi, (lap_lo, lap_hi), key=f"radio_laps_{sess_k}",
+                                  help="Only clips recorded on these laps (estimated from each clip's time stamp).")
     if highlight_drivers and not picked:
         st.caption("The selected driver has no clips in this session, so all drivers are shown.")
 
@@ -4668,18 +4681,33 @@ def _render_overtakes_section(sess_k: str, sess_obj, laps_df: pd.DataFrame, sess
             unsafe_allow_html=True,
         )
 
+    # In-app guide (collapsed): what counts as a pass and how it is placed
+    with st.expander("ℹ️ How to read this"):
+        st.markdown(
+            "- Each dot is an on-track pass from F1's official log, coloured by the driver who made it. "
+            "Hover for who was passed, the lap and the corner.\n"
+            "- Places swapped while a car was in the pit lane, or passing a car that was retiring, are not passes; "
+            "the cards count them separately.\n"
+            "- Passes are logged when cars cross a timing loop, so they bunch near the loops; each one is given "
+            "the nearest official corner.\n"
+            "- **Best overtaking spots** ranks corners by passes for the current filters; the table below covers "
+            "the whole race."
+        )
+
     # Filters for the map and corner ranking
     attackers = sorted(on["Attacker"].unique().tolist())
     col_d, col_l = st.columns([2, 1])
     with col_d:
         # Empty means everyone, so the box does not start with 20 tags in it
         chosen = st.multiselect("Passes made by", attackers, default=[], format_func=fmt,
-                                placeholder="All drivers", key=f"ot_drv_{sess_k}") or attackers
+                                placeholder="All drivers", key=f"ot_drv_{sess_k}",
+                                help="Show only passes made by these drivers. Leave empty for everyone.") or attackers
     laps_known = on["Lap"].dropna()
     lap_range = (int(laps_known.min()), int(laps_known.max())) if not laps_known.empty else (0, 0)
     with col_l:
         if lap_range[0] < lap_range[1]:
-            lap_range = st.slider("Laps", lap_range[0], lap_range[1], lap_range, key=f"ot_laps_{sess_k}")
+            lap_range = st.slider("Laps", lap_range[0], lap_range[1], lap_range, key=f"ot_laps_{sess_k}",
+                                  help="Only passes made on these laps. The map and the corner ranking both follow it.")
     view = on[on["Attacker"].isin(chosen) & on["Lap"].between(*lap_range)]
 
     colours = {d: driver_colour(sess_obj, d) for d in attackers}
@@ -4781,13 +4809,31 @@ def _render_battles_section(sess_k: str, sess_obj, laps_df: pd.DataFrame, sessio
             unsafe_allow_html=True,
         )
 
+    # In-app guide (collapsed): the definitions behind every chart in this section
+    with st.expander("ℹ️ How to read this"):
+        st.markdown(
+            f"- A lap is **close** when a car spent at least half of it within {BATTLE_CLOSE_GAP_S:.0f} s of the "
+            "car directly ahead (DRS range).\n"
+            f"- A **battle** is the same two cars close for {BATTLE_MIN_LAPS} or more laps in a row. In the Gantt "
+            "chart each battle is on both drivers' rows: the upper half of a row is chasing the car ahead, the "
+            "lower half is defending.\n"
+            "- The colour is how it ended, judged on the next lap: **Pass** (order swapped), **Pit stop**, "
+            "**Safety Car**, **Finish**, **Retirement** or **Gap opened**.\n"
+            f"- A **DRS train** is {BATTLE_TRAIN_MIN} or more cars each within 1 s of the next; the car at the "
+            "front leads it.\n"
+            "- Lap 1, Safety Car, VSC and red flag periods and pit stops are left out. Tick **Mark battles** "
+            "under Lap Time History to see a driver's battles on their lap times."
+        )
+
     # Battle Gantt: empty filter = every driver with a battle; the selected drivers come first
     in_battles = sorted({d for p in battles["Pair"] for d in p}) if not battles.empty else []
     if in_battles:
         st.markdown("**Battles per driver** (each battle appears on both drivers' rows: upper half chasing "
                     "the car ahead, lower half defending)")
         chosen = st.multiselect("Drivers", in_battles, default=[], format_func=fmt, placeholder="All drivers",
-                                key=f"bt_drv_{sess_k}")
+                                key=f"bt_drv_{sess_k}",
+                                help="Rows to show in the Gantt chart, in this order. Leave empty for every "
+                                     "driver who had a battle (the selected driver(s) first).")
         rows = chosen or ([d for d in (highlight_drivers or []) if d in in_battles]
                           + [d for d in board["Driver"] if d in in_battles and d not in (highlight_drivers or [])])
         gfig = build_battle_gantt_fig(battles, rows)
