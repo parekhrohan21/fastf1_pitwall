@@ -594,7 +594,9 @@ if live_mode:
 # Nothing loaded yet: show the landing page and stop. Every section below can
 # assume `sess` is a loaded session.
 if sess is None:
-    # Back link, then a welcome card with four feature tiles
+    # Back link, then a welcome card with six feature tiles: the original four
+    # (telemetry, laps, head-to-head, weather) plus the race-story sections added
+    # in #211-#213 (team radio, overtake map, battles & DRS trains)
     st.markdown(
         "<a href='http://rohanparekh.uk' target='_top' class='back-home-link main-back-home'>"
         "<span>👈</span>"
@@ -619,6 +621,10 @@ if sess is None:
         "<div style='font-size:18px;'>👥</div><div style='font-size:13px; opacity:0.7; margin-top:4px;'>Head-to-head comparison<br>Overlapping or separate</div></div>"
         "<div style='background:var(--secondary-background-color); border:1px solid rgba(128,128,128,0.2); border-radius:10px; padding:14px 16px;'>"
         "<div style='font-size:18px;'>🌤</div><div style='font-size:13px; opacity:0.7; margin-top:4px;'>Weather conditions<br>Track status per lap</div></div>"
+        "<div style='background:var(--secondary-background-color); border:1px solid rgba(128,128,128,0.2); border-radius:10px; padding:14px 16px;'>"
+        "<div style='font-size:18px;'>🏁</div><div style='font-size:13px; opacity:0.7; margin-top:4px;'>Overtake map by corner<br>Battles &amp; DRS trains</div></div>"
+        "<div style='background:var(--secondary-background-color); border:1px solid rgba(128,128,128,0.2); border-radius:10px; padding:14px 16px;'>"
+        "<div style='font-size:18px;'>📻</div><div style='font-size:13px; opacity:0.7; margin-top:4px;'>Team radio by lap<br>Race control timeline</div></div>"
         "</div></div>",
         unsafe_allow_html=True,
     )
