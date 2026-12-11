@@ -1768,6 +1768,7 @@ def render_fuel_decoupled_deg_metrics(
     rows_d2 = [r for r in table_rows if r.get("driver") == driver2] if driver2 else []
 
     def _calc_driver_summary(rows):
+        """Average true (fuel-corrected) and raw deg rates over a driver's stints, and how much fuel burn masks (true - raw)."""
         if not rows:
             return None
         true_degs = [r.get("true_deg_rate", r.get("deg_rate", 0.0)) for r in rows]
@@ -2064,6 +2065,7 @@ def _render_braking_analysis_section(
     c1, c2, c3, c4 = st.columns(4)
     
     def render_metric(col, title, val1, val2, unit=""):
+        """Braking metric card: Driver 1's value, plus Driver 2's below it in compare mode."""
         v1_str = f"{val1:.1f}{unit}" if val1 is not None else "—"
         v2_str = f"{val2:.1f}{unit}" if val2 is not None else "—"
         
@@ -2193,6 +2195,7 @@ def _render_traction_exit_section(
         return f"{fmt_str.format(val)}{unit}" if val is not None else "—"
 
     def render_metric(col, title, key, unit="", fmt_str="{:.1f}"):
+        """Traction metric card for ``key`` from both drivers' metrics ("Flat out" when the corner has no pick-up phase)."""
         v1_str = _fmt_val(m1, key, unit, fmt_str)
         v2_str = _fmt_val(m2, key, unit, fmt_str)
 
@@ -2295,6 +2298,7 @@ def _render_gear_analysis_section(
     c1, c2, c3, c4 = st.columns(4)
 
     def render_metric(col, title, val1_str, val2_str=None):
+        """Gear-shift metric card from pre-formatted values (Driver 2's line only in compare mode)."""
         html = f"<div style='font-size:13px; color:#aaa; margin-bottom:4px;'>{title}</div>"
         html += f"<div style='font-size:16px; font-weight:bold; color:{colour1};'>{val1_str} <span style='font-size:12px; font-weight:normal; color:#888;'>({drv1_name})</span></div>"
         if compare and driver2 and val2_str is not None:
@@ -2387,6 +2391,7 @@ def _render_speed_trap_section(
     col1, col2, col3, col4, col5 = st.columns(5)
 
     def render_leader_card(col, title, leader_info, is_delta: bool = False):
+        """Speed-trap leader card in the leader's team colour: top speed, or the margin over P2 when ``is_delta``."""
         if not leader_info:
             col.markdown(f"<div style='font-size:12px; color:#aaa;'>{title}</div><div style='font-size:16px; color:#666;'>—</div>", unsafe_allow_html=True)
             return
@@ -2729,6 +2734,7 @@ def _render_teammate_battle_section(
 
         # Sector indicators
         def _sector_badge(sector_num: int) -> str:
+            """Badge naming the teammate faster in this sector (green: first driver, red: second) or "TIE"."""
             adv = p.get(f"s{sector_num}_advantage")
             delta = p.get(f"s{sector_num}_delta")
             if adv == c1_code:
@@ -3027,6 +3033,7 @@ def _render_pit_loss_section(
 
                         # Sector badges
                         def _s_badge(name, val):
+                            """Out-lap sector badge: green when the sector was no slower than normal (delta <= 0), amber when it was slower."""
                             if val is None or pd.isna(val):
                                 return f"<span style='opacity:0.4;'>{name}: —</span>"
                             col_s = "#51cf66" if val <= 0 else "#f59e0b"
@@ -3758,6 +3765,7 @@ def _render_driving_style_dna_section(
     )
 
     def _archetype_card_html(label: str, col: str, dna: dict) -> str:
+        """HTML card with a driver's driving-style archetype, its description, overall DNA score and data sources."""
         arch = dna.get("archetype", "Balanced All-Rounder")
         desc = dna.get("archetype_description", "")
         overall = dna.get("overall_dna_score", 0.0)
@@ -3816,6 +3824,7 @@ def _render_driving_style_dna_section(
         a2 = dna2.get("axes", {}) if dna2 else {}
 
         def _raw_summary(axis_key: str, raw: dict) -> str:
+            """Short text with the raw measurements behind one DNA axis (e.g. trail-brake depth and smoothness)."""
             if not raw:
                 return "—"
             if axis_key == "trail_braking":
