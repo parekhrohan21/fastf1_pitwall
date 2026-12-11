@@ -251,7 +251,7 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 fastf1_pitwall/
 ├── app.py                      # Main Streamlit entry point, 75+ function import index, laps-first + lazy-telemetry
 │                               # 11-stage render pipeline & 9 documented @st.fragment wrappers
-├── src/                        # Modular source package
+├── src/                        # Modular source package (each folder has an __init__.py with a docstring describing it)
 │   ├── data/
 │   │   └── loader.py           # 4-tier zero-auth F1 data pipeline (OpenF1, MultiViewer, Jolpica-F1 & FastF1 ./cache),
 │   │                           # @st.cache_resource session sharing, lazy ensure_session_telemetry(), proxy/TLS bypass,
@@ -275,6 +275,7 @@ fastf1_pitwall/
 │                               # overtake map & tally, battle & DRS train section, teammate matrix, pit loss breakdown,
 │                               # weekend progression, dirty air, brag video, traction & export panels
 ├── tests/                      # Automated Pytest suite (290 tests across 32 dedicated modules)
+│   ├── conftest.py                     # Shared fixtures: mock Race / Qualifying / Practice results and laps tables
 │   ├── test_chart_fixes_204.py         # Regression tests for #204/#205-#210 (imports, chart keys, tel cache, weather fallback)
 │   ├── test_cache_and_perf.py          # Unified ./cache dir, @st.cache_resource session sharing & lazy telemetry
 │   ├── test_launch_analysis.py         # Standing-start reaction time, 0-100/200 km/h, clutch RPM drop & launch chart
