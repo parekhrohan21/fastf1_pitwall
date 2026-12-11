@@ -1,3 +1,4 @@
+"""Tests for the grid heatmap data (#85): `_build_grid_heatmap_data` in Sectors, Laps and Speed modes, and with no laps."""
 import pytest
 import pandas as pd
 import numpy as np

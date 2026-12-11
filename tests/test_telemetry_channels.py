@@ -1,3 +1,4 @@
+"""Tests for the Matplotlib telemetry chart: channel definitions, default / subset / single-channel layouts, compare mode, invalid or empty selections and figure scaling."""
 import pytest
 import pandas as pd
 import numpy as np

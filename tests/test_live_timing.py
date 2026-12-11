@@ -1,3 +1,4 @@
+"""Tests for the live timing recorder: recorder status for missing and existing files, stopping an inactive recorder, and loading a missing recording."""
 import os
 import pytest
 from src.data.loader import (

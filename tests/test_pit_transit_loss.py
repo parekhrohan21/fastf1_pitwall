@@ -1,3 +1,4 @@
+"""Tests for Pit Lane Transit Loss (#153): pit-lane time, in-lap / out-lap deltas, sector warm-up, multi-stop races, the leaderboard ranking, the chart and its empty fallback."""
 import pytest
 import pandas as pd
 import numpy as np

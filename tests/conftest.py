@@ -1,3 +1,4 @@
+"""Shared pytest fixtures: mock Race, Qualifying and Practice results tables and a mock laps table."""
 import pytest
 import pandas as pd
 import numpy as np

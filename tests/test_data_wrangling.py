@@ -1,3 +1,4 @@
+"""Tests for session data wrangling: `_build_final_classification` (Race, Qualifying, Practice, empty) and `_build_fuel_adjusted` (pit-lap and outlier filtering)."""
 import pytest
 import pandas as pd
 import numpy as np

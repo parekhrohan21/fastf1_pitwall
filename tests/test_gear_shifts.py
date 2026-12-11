@@ -1,3 +1,4 @@
+"""Tests for the Gear Shift analysis (#149): `_calculate_gear_shift_metrics` (shift detection, `nGear` alias, short shifts, edge cases) and `build_gear_shift_fig`."""
 import pytest
 import pandas as pd
 import numpy as np

@@ -1,3 +1,4 @@
+"""Tests for the Braking Efficiency analysis (#148): `_calculate_braking_metrics` on synthetic telemetry (numeric and boolean brake channels, edge cases) and `build_braking_efficiency_fig`."""
 import pytest
 import pandas as pd
 import numpy as np

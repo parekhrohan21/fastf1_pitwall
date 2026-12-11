@@ -1,3 +1,4 @@
+"""Tests for Track Evolution (#154): the Theil-Sen ramp fit, grip gain, qualifying knockout-bias removal, flyer filtering and condition classes."""
 import numpy as np
 import pandas as pd
 import pytest

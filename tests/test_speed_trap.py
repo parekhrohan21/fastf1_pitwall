@@ -1,3 +1,4 @@
+"""Tests for the Speed Trap section (#150): power-unit mapping, speed trap and DRS-delta metrics, constructor / power-unit aggregation, the radar and bar charts."""
 import pytest
 import pandas as pd
 import numpy as np

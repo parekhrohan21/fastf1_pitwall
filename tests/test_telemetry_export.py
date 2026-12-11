@@ -1,3 +1,4 @@
+"""Tests for the telemetry export panel (#139): the export DataFrame and its CSV, Apache Parquet and JSON outputs, including empty and missing inputs."""
 import io
 import json
 import pytest

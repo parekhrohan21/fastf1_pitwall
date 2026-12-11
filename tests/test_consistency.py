@@ -1,3 +1,4 @@
+"""Tests for the Driver Consistency Index (#119): `_build_consistency_analysis` and its handling of empty or invalid laps."""
 import pandas as pd
 import numpy as np
 import pytest

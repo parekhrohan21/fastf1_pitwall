@@ -1,3 +1,4 @@
+"""Tests for the corner analysis chart: `build_corner_fig` with steering angle and DRS panels."""
 import pandas as pd
 import numpy as np
 import pytest

@@ -1,3 +1,4 @@
+"""Tests for the Multi-Year Comparison (#121): `_build_multi_year_comparison` on a 500-point distance grid and its figure."""
 import pandas as pd
 import numpy as np
 import pytest

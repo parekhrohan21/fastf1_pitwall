@@ -1,3 +1,4 @@
+"""Tests for Corner Exit Traction (#155): `_calculate_traction_metrics` (smooth, hesitant, oversteer and flat-out corners, normalised throttle, edge cases) and `build_traction_exit_fig`."""
 import pytest
 import pandas as pd
 import numpy as np

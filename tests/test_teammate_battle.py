@@ -1,3 +1,4 @@
+"""Tests for the Teammate Battle (#152): qualifying and race pace deltas, sector dominance, summary cards, odd team pairings, failures and the matrix chart."""
 import pytest
 import pandas as pd
 import numpy as np

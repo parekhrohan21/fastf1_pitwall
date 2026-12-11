@@ -1,3 +1,4 @@
+"""Tests for the Weather Correlation section (#120, #210): `_build_weather_correlation_data`, rain crossover detection and the figure."""
 import pandas as pd
 import numpy as np
 import pytest
