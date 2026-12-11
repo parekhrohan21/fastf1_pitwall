@@ -791,6 +791,10 @@ def build_corner_fig(win1, win2, driver, other_driver, colour, other_colour, ape
       4. Binary DRS activation state (`OFF` / `ON`)
     """
     def compute_stats(df):
+        """Corner summary for one driver's trace: apex (minimum speed) position and speed, braking point
+        (first brake sample before the apex, else the first speed drop of over 1 km/h), braking distance
+        to the apex, peak steering angle and whether DRS was open. ``None`` for an empty trace.
+        """
         if df is None or df.empty:
             return None
         
@@ -1043,6 +1047,12 @@ def build_tyre_deg_fig(
     has_decoupled = False
 
     def process_driver_deg(deg_data, drv_name, drv_colour, is_primary):
+        """Add one driver's stints to the degradation figure and summary table.
+
+        Plots lap time against tyre age per stint with its regression line, using the
+        fuel-corrected times and slope when decoupled data is present (and flagging
+        ``has_decoupled``). Driver 1 uses circles and solid lines, Driver 2 squares and dashes.
+        """
         nonlocal has_decoupled
         if not deg_data:
             return
@@ -1861,6 +1871,7 @@ def build_braking_efficiency_fig(
     )
 
     def _add_traces(df, drv: str, col: str, drv_label: str):
+        """Add one driver's speed, brake % (with the initial braking point) and longitudinal G, all against distance to the apex."""
         if df is None or df.empty or not {"Distance", "Speed", "Time"}.issubset(df.columns):
             return
         
@@ -1986,6 +1997,7 @@ def build_traction_exit_fig(
     from src.data.loader import _calculate_traction_metrics
 
     def _add_traces(df: pd.DataFrame, drv: str, col: str, drv_label: str):
+        """Add one driver's throttle curve (with first-throttle, full-throttle and lift markers), speed and longitudinal G after the apex."""
         if df is None or df.empty or not {"Distance", "Speed", "Time"}.issubset(df.columns):
             return
 
@@ -2636,6 +2648,7 @@ def build_pit_loss_fig(
 
     # Sort stops so the most efficient / lowest net pit loss is at the top
     def _chart_stop_sort_key(s):
+        """Sort key: lowest net pit loss, then shortest pit-lane time, then earliest lap (missing values last)."""
         loss = s.get("net_pit_loss_s")
         lane = s.get("pit_lane_time_s")
         v_loss = float(loss) if (loss is not None and not pd.isna(loss)) else 9999.0
