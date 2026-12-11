@@ -182,6 +182,14 @@ load_live_session(year, gp, session_type, live_filename="live_timing.txt")
 ```
 Streams and records active SignalR WebSocket packets directly from F1's live timing server. Uses `fastf1.livetiming.client.SignalRClient` in a background thread to record raw text messages, and parses saved `.txt` streams into structured FastF1 session objects via `fastf1.livetiming.data.LiveTimingData`.
 
+While Live Timing Mode is on, `render_live_status_banner(status, auto_refresh, interval_sec)` (in `src/ui/components.py`) draws the header bar from `get_live_recorder_status`: red when the recorder is streaming, teal when a recording file exists but is idle, grey otherwise, with the file size, line count and last update.
+
+### Layer 1c — Free-API session loaders (OpenF1 / Jolpica-F1)
+When `load_session` uses the free pipeline it builds a `FreeF1Session` with one of two loaders in `src/data/loader.py`:
+- `_load_openf1_session` (2023 onwards): laps, drivers, stints, pit stops, weather and race control from OpenF1, with results from OpenF1 `session_result` / `position`.
+- `_load_jolpica_session` (2018–2022): laps, pit stops and results from Jolpica-F1 only; it falls back to the race results when a session has none of its own.
+Both take grid positions, status, points and Q1/Q2/Q3 times from `_fetch_jolpica_round_results(year, round, session_type)`, which reads the round's `results`, `sprint` or `qualifying` endpoint and keys each driver by number and code.
+
 #### Monkey-Patch Caching Compatibility (`requests_cache` serialization)
 FastF1 uses `requests_cache` to cache raw API calls. Because we monkey-patched `requests.adapters.HTTPAdapter.send` using `curl_cffi` (to rotate proxies and bypass CloudFront blocks), we bypass the standard `requests` response instantiation.
 If the mock response object returned by our patch does not have a properly populated `response.raw` attribute, the `requests_cache` SQLite serializer crashes with an `AttributeError: 'NoneType' object has no attribute '_request_url'`.
@@ -668,7 +676,7 @@ Each chart section follows the same pattern:
 | Driver Consistency | Plotly | `_build_consistency_analysis` | `build_stint_consistency_fig` | `laps_df` filtered by driver; std dev, clean air vs traffic, violin/boxplot stint distribution. |
 | 6-Channel Telemetry | Matplotlib | `get_telemetry_cached` | `build_chart` | `lap.get_car_data()` |
 | Export Telemetry (CSV, Parquet, JSON) | CSV/Parquet/JSON | `_build_export_csv`, `_build_export_parquet`, `_build_export_json` | `render_telemetry_export_panel` | `tel_df` + `lap_obj` metadata & sector times |
-| Speed Delta | Matplotlib | — (inline) | — (inline) | `tel1`, `tel2` DataFrames |
+| Speed Delta | Matplotlib | — (Driver 2 speed interpolated onto Driver 1's distance) | `build_delta_chart` (`src/charts/matplotlib.py`) | `tel1`, `tel2` DataFrames |
 | Time Delta | Matplotlib | `build_time_delta_chart` | `src/charts/matplotlib.py` | `lap1`, `lap2` Laps |
 | Fastest Laps Leaderboard | HTML | `_build_leaderboard` | `_render_leaderboard` | `laps_df` grouped by driver |
 | Ideal Lap vs Actual Lap | HTML | `_build_ideal_lap` | `_render_ideal_lap_section` | `laps_df` sector times per driver |
@@ -692,7 +700,7 @@ Each chart section follows the same pattern:
 | Tyre Stint Strategy & Pit Window Simulator | Plotly subplots + HTML | `_build_strategy_simulation`, `_build_compound_deg_models`, `_optimise_strategies` | `build_strategy_timeline_fig`, `build_deg_matrix_fig` + `_render_strategy_simulator_section` | `sess.laps` (Race / Sprint only). Zero-fuel compound pace curves, exhaustive 1/2-stop solver, re-optimisation from any lap, and ±3-lap undercut risk table. |
 | Speed Trap Radar Profile (4-axis) | Plotly polar radar | `_calculate_speed_trap_metrics` | `build_speed_trap_radar_fig` | `_render_speed_trap_section`. 4 polar axes (ST, I1, I2, FL) with driver overlays and grid maximum baseline. |
 | Speed Trap / PU Benchmarks (Grouped Bars) | Plotly grouped bar | `_calculate_speed_trap_metrics` | `build_speed_trap_bar_fig` | `_render_speed_trap_section`. Compares timing trap velocities across constructors or power units (Max vs Mean). |
-| Race Replay | Plotly animated | — (inline) | inline | `sess.pos_data` per driver |
+| Race Replay | Plotly animated | — (5 s `SessionTime` grid, max 500 frames, built on button click) | `build_replay_fig` (`src/charts/plotly.py`, called from `render_maps_block`) | `sess.pos_data` per driver |
 | Weather Correlation | Plotly dual-axis | `_build_weather_correlation_data` | `build_weather_correlation_fig` | `sess.weather_data` merged on `Time` via `pd.merge_asof`. Pearson pace-temp correlation, rain crossover detection. |
 | Multi-Year Comparison | Plotly dual-subplot | `_build_multi_year_comparison` | `build_multi_year_comparison_fig` | Interpolated telemetry on 500-pt distance grid. Speed overlay + continuous time delta. |
 | Constructors' Championship Standings | HTML | `_build_constructor_standings` | `_render_constructor_standings` | Jolpi (Ergast) API constructor standings |
