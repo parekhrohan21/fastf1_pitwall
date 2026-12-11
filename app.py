@@ -1467,6 +1467,12 @@ if compare and tel1 is not None and tel2 is not None:
         color1=colour1, color2=colour2
     )
 
+# ── Telemetry ─────────────────────────────────────────────────────────────────
+# Lap telemetry for the selected lap(s): the Matplotlib channel chart (speed,
+# throttle, brake, RPM, gear, DRS; Matplotlib is imported only here, #203),
+# the export panel, and the speed / time deltas between the two drivers.
+# Everything from here on needs Driver 1's car data, so the page ends early
+# when that lap has none.
 st.markdown("<div class='section-title'>Telemetry</div>", unsafe_allow_html=True)
 
 # No car data for Driver 1's lap: nothing below can be drawn, so end the page
@@ -1958,7 +1964,7 @@ else:
 
 # ── Track Map ─────────────────────────────────────────────────────────────────
 # CHANGE (#203): Isolate Track Map tabs, corner selectors & race replay inside
-# @st.fragment so map interactions never rerun the full 31-section page.
+# @st.fragment so map interactions never rerun the full 32-section page.
 @st.fragment
 def _frag_track_map():
     """Fragment wrapper for render_maps_block (#4, #6, #78, #80, #136, #155, #203).
