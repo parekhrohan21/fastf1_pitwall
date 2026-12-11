@@ -401,9 +401,10 @@ Calls `sess.get_driver(driver)` → `TeamName` → `_team_colour()`.
 Builds `{"4": "NOR · Norris", "81": "PIA · Piastri", ...}` from live FastF1 driver info.
 Safe — individual driver failures don't break the whole dict.
 
-### `_fmt_driver1(num: str) -> str` / `_fmt_driver2(num: str) -> str`
-Formatting closures built per-session by `_build_driver_labels()`. Each closure captures the `_drv_labels` dict for its respective session (Driver 1 vs. Driver 2 compare session).
-Returns `_drv_labels.get(num, num)` — formatted name like `"NOR · Norris"` or the raw driver number as fallback.
+### `_make_fmt_driver(drv_labels, fallback=None)` → `_fmt_driver1` / `_fmt_driver2`
+`app.py` builds one labels dict per session (`_drv_labels1 = _build_driver_labels(sess)`, `_drv_labels2` for the compare session or `None`) and turns each into a formatting closure with `_make_fmt_driver`:
+`_fmt_driver1 = _make_fmt_driver(_drv_labels1)` and `_fmt_driver2 = _make_fmt_driver(_drv_labels2 or _drv_labels1, fallback=_drv_labels1)`.
+Each closure returns the label for the driver (`"NOR · Norris"`), then the fallback dict's label if one was given, then the raw identifier. The closures hold their own dict, so there is no module-level label state.
 Use these everywhere a driver number is displayed to a user. **Never use raw driver numbers directly in the UI.**
 
 ### `_build_constructor_standings(year: int, round_no: int = None) -> list`
@@ -746,14 +747,14 @@ Driver identification flows through three layers:
 ```
 FastF1 raw number ("4")
         │
-_drv_labels dict {"4": "NOR · Norris"}
+_drv_labels1 / _drv_labels2 dicts {"4": "NOR · Norris"}   ← _build_driver_labels(sess)
         │
-_fmt_driver("4") → "NOR · Norris"
+_fmt_driver1("4") → "NOR · Norris"                        ← _make_fmt_driver(labels, fallback)
         │
-st.selectbox(..., format_func=_fmt_driver)
+st.selectbox(..., format_func=_fmt_driver1)
 ```
 
-`_drv_labels` is built once per session load by `_build_driver_labels(sess)`.
+`_drv_labels1` / `_drv_labels2` are rebuilt by `_build_driver_labels(sess)` on every script run (it only reads the loaded session's driver info, so it is cheap and not cached). In this section `_fmt_driver` stands for whichever of `_fmt_driver1` / `_fmt_driver2` matches the session being displayed.
 **All internal logic uses raw numbers.** Only the final display layer uses names.
 
 ### Coverage — every location `_fmt_driver` is applied
@@ -961,7 +962,7 @@ CommonMark treats any line indented by ≥ 4 spaces following a blank line insid
 | Telemetry per lap | Cached in `st.session_state` under compound key (`sess_key2 or sess_key` for Driver 2, #209) |
 | Leaderboard (all drivers) | `@st.cache_data` per session key |
 | Gap to Leader (all drivers) | `@st.cache_data` per session key |
-| Driver name labels | Built once at session load, stored in `_drv_labels` module-level dict |
+| Driver name labels | `_build_driver_labels(sess)` on each run (cheap, reads loaded driver info), wrapped per session by `_make_fmt_driver` into `_fmt_driver1` / `_fmt_driver2` closures |
 | Standings & schedule fetches | `@st.cache_data(show_spinner=False, ttl=3600)` on `load_schedule`, driver standings, and constructor standings |
 
 The heaviest single operation is `sess.load()` on first call. Everything else is sub-second once the session is cached.
