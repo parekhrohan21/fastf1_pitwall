@@ -195,6 +195,17 @@ try:
         self, request, stream=False, timeout=None,
         verify=True, cert=None, proxies=None,
     ):
+        """Replacement for ``HTTPAdapter.send`` that fetches F1 data hosts through curl_cffi.
+
+        Requests to the hosts in ``_F1_DOMAINS`` (except the sign-in hosts in
+        ``_F1_AUTH_HOSTS``) are re-sent with a Chrome TLS fingerprint, first through
+        ``F1_PROXY`` when one is set and then directly, so CloudFront / Cloudflare
+        bot checks on cloud hosting do not block them. The curl_cffi response is
+        wrapped in a ``requests.Response`` so FastF1 and requests_cache see the type
+        they expect. If every attempt fails, the errors are logged to
+        ``_PATCH_STATUS["request_errs"]`` (shown in the sidebar diagnostics) and the
+        request falls through to the original adapter.
+        """
         url = getattr(request, "url", "") or ""
         host = urlsplit(url).hostname or ""
         # Only F1 data hosts are rerouted; everything else falls through to the
@@ -211,6 +222,7 @@ try:
             # Minimal stand-in for urllib3's raw response, so curl_cffi's reply
             # can be wrapped in a normal requests.Response that FastF1 accepts.
             class MockRaw:
+                """Stand-in for urllib3's raw response: requests_cache reads these attributes when it stores a response."""
                 def __init__(self, url, headers=None, reason=None, status=None):
                     self._request_url = url
                     self.decode_content = True
@@ -230,6 +242,7 @@ try:
                     pass
 
             def do_curl_request(p_url):
+                """Send the request with curl_cffi (optionally via proxy ``p_url``) and return it as a ``requests.Response``."""
                 curl_proxies = None
                 if p_url:
                     curl_proxies = {"http": p_url, "https": p_url}
@@ -545,6 +558,11 @@ class FreeF1Lap(pd.Series):
         return FreeF1Laps
 
     def get_car_data(self, interpolate_edges: bool = False, **kwargs) -> FreeF1Telemetry:
+        """Car channels for this lap (FastF1 ``Lap.get_car_data`` equivalent).
+
+        With ``interpolate_edges=True`` the ``Time`` column is stretched so the
+        samples span exactly the lap's ``LapTime``, as FastF1 does at lap edges.
+        """
         tel = self.get_telemetry(**kwargs)
         if tel is None or tel.empty:
             return FreeF1Telemetry()
@@ -562,6 +580,7 @@ class FreeF1Lap(pd.Series):
         return out
 
     def get_pos_data(self, **kwargs) -> FreeF1Telemetry:
+        """Position channels (Date, SessionTime, Time, X, Y, Z, Status, Source) for this lap."""
         tel = self.get_telemetry(**kwargs)
         if tel is None or tel.empty:
             return FreeF1Telemetry()
@@ -569,6 +588,11 @@ class FreeF1Lap(pd.Series):
         return FreeF1Telemetry(tel[cols].copy())
 
     def get_telemetry(self, frequency=None, **kwargs) -> FreeF1Telemetry:
+        """Merged car + position telemetry for this lap, loaded (and cached) by the parent session.
+
+        A lap with no session attached gets a throwaway ``FreeF1Session`` so the
+        call still returns a synthetic, lap-time-matched trace instead of failing.
+        """
         sess = getattr(self, "_session", None)
         if sess is not None and hasattr(sess, "_get_lap_telemetry"):
             return sess._get_lap_telemetry(self)
@@ -588,6 +612,7 @@ class FreeF1Lap(pd.Series):
         return dummy_sess._get_lap_telemetry(self)
 
     def get_weather_data(self) -> pd.Series:
+        """The session weather sample closest in time to this lap (all-NaN Series when there is no weather data)."""
         sess = getattr(self, "_session", None)
         default = pd.Series({
             "Time": self.get("Time", pd.Timedelta(0)),
@@ -639,6 +664,7 @@ class FreeF1Laps(pd.DataFrame):
         return _slice
 
     def pick_drivers(self, identifiers) -> "FreeF1Laps":
+        """Laps of one or more drivers, matched by three-letter code or car number (case-insensitive)."""
         if self.empty:
             return self
         if isinstance(identifiers, (str, int, np.integer)):
@@ -658,6 +684,7 @@ class FreeF1Laps(pd.DataFrame):
         return self.pick_drivers(identifier)
 
     def pick_quicklaps(self, threshold: float = 1.07) -> "FreeF1Laps":
+        """Laps within ``threshold`` x the fastest lap, ignoring in/out laps when any clean laps exist (FastF1's 107% rule)."""
         if self.empty or "LapTime" not in self.columns:
             return self
         valid = self.dropna(subset=["LapTime"]).copy()
@@ -677,6 +704,10 @@ class FreeF1Laps(pd.DataFrame):
         return out
 
     def pick_fastest(self, only_by_time: bool = False):
+        """The single fastest timed lap as a ``FreeF1Lap`` (``None`` if no lap has a time).
+
+        ``only_by_time`` is accepted for FastF1 compatibility; laps are always picked by time.
+        """
         if self.empty or "LapTime" not in self.columns:
             return None
         valid = self.dropna(subset=["LapTime"])
@@ -692,6 +723,7 @@ class FreeF1Laps(pd.DataFrame):
         return lap
 
     def pick_wo_box(self) -> "FreeF1Laps":
+        """Laps without a pit entry or exit (no in-laps or out-laps)."""
         if self.empty:
             return self
         mask = pd.Series(True, index=self.index)
@@ -704,6 +736,7 @@ class FreeF1Laps(pd.DataFrame):
         return out
 
     def pick_accurate(self) -> "FreeF1Laps":
+        """Laps flagged ``IsAccurate`` (all laps when the column is missing)."""
         if self.empty or "IsAccurate" not in self.columns:
             return self
         out = FreeF1Laps(self.loc[self["IsAccurate"] == True].copy())
@@ -805,6 +838,11 @@ class FreeF1Session:
         return self
 
     def get_driver(self, identifier: str) -> pd.Series:
+        """Driver info row (FastF1 ``Session.get_driver`` equivalent) by code, number, surname or id.
+
+        Looks in the results table first; if the driver is not there, builds a
+        minimal row (code, number, "Unknown" team) from the laps so callers never fail.
+        """
         ident = str(identifier).strip().upper()
         if not self.results.empty:
             for col in ("Abbreviation", "DriverNumber", "LastName", "BroadcastName", "DriverId"):
@@ -856,6 +894,15 @@ class FreeF1Session:
         })
 
     def _get_lap_telemetry(self, lap_row: pd.Series) -> FreeF1Telemetry:
+        """Telemetry for one lap, cached per (driver, lap).
+
+        1. Real data: OpenF1 ``car_data`` and ``location`` for the lap's time window,
+           merged by nearest timestamp and stretched to the official lap time.
+        2. Fallback (no session_key, no samples or a request error): a synthetic
+           profile calibrated to the circuit and the lap time
+           (``_synthesize_lap_telemetry``), so every chart still has a trace.
+        The first real lap with GPS also becomes the reference track outline.
+        """
         drv = str(lap_row.get("Driver", "")).strip()
         dnum = str(lap_row.get("DriverNumber", "")).strip()
         if not dnum and drv:
@@ -954,6 +1001,11 @@ class FreeF1Session:
         return FreeF1Telemetry(tel_obj.copy())
 
     def _fetch_raw_multiviewer_circuit(self) -> dict | None:
+        """MultiViewer circuit JSON (corners, marshal lights and sectors, rotation) for this circuit.
+
+        Tries the session's year first, then recent seasons, because MultiViewer only
+        publishes a layout for some years; ``None`` if none has corners.
+        """
         ckey = self.circuit_key
         if not ckey:
             return None
@@ -1106,6 +1158,13 @@ class FreeF1Session:
             return pd.DataFrame()
 
     def get_circuit_info(self) -> FreeF1CircuitInfo:
+        """Corner and marshal markers (FastF1 ``get_circuit_info`` equivalent), cached on the session.
+
+        Uses MultiViewer markers, with each marker's ``Distance`` taken from the
+        nearest point of a reference lap (a cached lap, else the fastest lap). Without
+        MultiViewer data, corners are estimated from clear local speed minima on that
+        lap (at least 140 m apart).
+        """
         if self._circuit_info is not None:
             return self._circuit_info
 
@@ -1124,6 +1183,7 @@ class FreeF1Session:
         mv_data = self._fetch_raw_multiviewer_circuit()
         if mv_data and mv_data.get("corners"):
             def _parse_markers(cat_key: str) -> pd.DataFrame:
+                """MultiViewer markers of one kind (``corners``, ``marshalLights``...) as a DataFrame with a lap Distance."""
                 rows = []
                 for entry in (mv_data.get(cat_key) or []):
                     tp = entry.get("trackPosition") or {}
@@ -5382,6 +5442,7 @@ def _build_teammate_battle_data(
             # If more than 2 drivers, select top 2 by classification or laps count
             if len(team_drvs) > 2:
                 def _drv_rank(d: str) -> tuple[int, int]:
+                    """Sort key: best classified position first, then most laps completed."""
                     meta = driver_meta.get(d, {})
                     pos = meta.get("pos") if meta.get("pos") is not None else 99
                     st = driver_stats.get(d, {})
@@ -5441,6 +5502,7 @@ def _build_teammate_battle_data(
             s3_1, s3_2 = st1.get("best_s3"), st2.get("best_s3")
 
             def _comp_s(val1, val2) -> tuple[str, float | None]:
+                """Who was faster in a sector and by how much: (driver or "TIE", gap in s); 1 ms counts as a tie."""
                 if val1 is None or val2 is None:
                     return ("TIE", None)
                 diff = round(val2 - val1, 3)
