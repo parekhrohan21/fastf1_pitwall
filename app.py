@@ -32,10 +32,11 @@ mechanisms keep reruns fast (#203):
 - ``@st.cache_data(ttl=3600)`` builders in ``loader.py`` are keyed on ``sess_key``
   (``"{year}_{gp}_{session}"``) plus plain ``pd.DataFrame`` lap snapshots, so each
   section's statistics are computed once per session.
-- ``@st.fragment`` wraps nine interactive heavy sections (``_frag_brag_video``,
+- ``@st.fragment`` wraps ten interactive heavy sections (``_frag_brag_video``,
   ``_frag_weekend_progression``, ``_frag_teammate_battle``, ``_frag_grid_heatmap``,
-  ``_frag_race_control``, ``_frag_team_radio``, ``_frag_overtakes``, ``_frag_battles``, ``_frag_track_map``) so widget
-  clicks inside them rerun only that fragment instead of all 32 sections.
+  ``_frag_race_control``, ``_frag_team_radio``, ``_frag_overtakes``, ``_frag_battles``, ``_frag_track_map``,
+  ``_frag_championship``) so widget
+  clicks inside them rerun only that fragment instead of all 33 sections.
 
 Render flow
 -----------
@@ -72,7 +73,8 @@ Render flow
                             gap to leader (#206), race control fragment (#118),
                             team radio fragment (#211),
                             race position (#207), track map fragment, and
-                            championship standings & official classification.
+                            championship standings & official classification, and
+                            championship progression & title scenarios fragment (#214).
 11. PDF export & footer     sidebar debrief PDF exporter bundling ``_export_figs``.
 
 Review notes (#177)
@@ -231,6 +233,7 @@ from src.ui.components import (
     _render_position_section,          # renders inverted-Y Race Position chart (P1 at top) across all laps (#207)
     _render_overtakes_section,         # renders official OpenF1 overtake map, corner hotspots, per-driver tally & cross-check (#212)
     _render_battles_section,           # renders battle Gantt, DRS trains per lap & time-within-1s leaderboard (#213)
+    _render_championship_section,      # renders title contention, clinch scenarios, session points swing & points by round (#214)
     _render_team_radio_section,        # renders Team Radio timeline by lap, SC/VSC/red flag lines & audio players (#211)
     render_maps_block,                 # renders 5-tab Track Map suite (Speed/Dominance, Inputs, Replay, Corner, Traction)
     _render_weekend_progression_section,# renders FP1->Race Weekend Progression chart, mileage & tyre allocation matrix (#156)
@@ -622,7 +625,7 @@ if sess is None:
         "<div style='background:var(--secondary-background-color); border:1px solid rgba(128,128,128,0.2); border-radius:10px; padding:14px 16px;'>"
         "<div style='font-size:18px;'>🌤</div><div style='font-size:13px; opacity:0.7; margin-top:4px;'>Weather conditions<br>Track status per lap</div></div>"
         "<div style='background:var(--secondary-background-color); border:1px solid rgba(128,128,128,0.2); border-radius:10px; padding:14px 16px;'>"
-        "<div style='font-size:18px;'>🏁</div><div style='font-size:13px; opacity:0.7; margin-top:4px;'>Overtake map by corner<br>Battles &amp; DRS trains</div></div>"
+        "<div style='font-size:18px;'>🏁</div><div style='font-size:13px; opacity:0.7; margin-top:4px;'>Overtakes &amp; battles<br>Title scenarios</div></div>"
         "<div style='background:var(--secondary-background-color); border:1px solid rgba(128,128,128,0.2); border-radius:10px; padding:14px 16px;'>"
         "<div style='font-size:18px;'>📻</div><div style='font-size:13px; opacity:0.7; margin-top:4px;'>Team radio by lap<br>Race control timeline</div></div>"
         "</div></div>",
@@ -1964,7 +1967,7 @@ else:
 
 # ── Track Map ─────────────────────────────────────────────────────────────────
 # CHANGE (#203): Isolate Track Map tabs, corner selectors & race replay inside
-# @st.fragment so map interactions never rerun the full 32-section page.
+# @st.fragment so map interactions never rerun the full 33-section page.
 @st.fragment
 def _frag_track_map():
     """Fragment wrapper for render_maps_block (#4, #6, #78, #80, #136, #155, #203).
@@ -2049,6 +2052,37 @@ else:
     _hl_colours = [colour1] + ([colour2] if compare and driver2 else [])
     standings_d = _build_driver_standings(year, r)
     _render_final_classification(_cls, _hl_drivers, _hl_colours, _fmt_driver1, standings_d, laps_df=_all_laps1)
+
+# ── Championship Progression & Title Scenarios (Issue #214) ────────────────────
+# Who can still win the title as of the loaded session, what the leader needs, the
+# points this race or sprint moved, and points by round (on demand). Available for
+# every session with a round number. A fragment, so the Drivers / Constructors
+# switch and the load button do not rerun the page.
+@st.fragment
+def _frag_championship():
+    """Fragment wrapper for _render_championship_section (#214).
+
+    Jolpica names drivers by three-letter code, so the selected driver numbers are
+    turned into codes here; teams are matched by name. Session compare gets one tab
+    per session, as the two can be from different seasons.
+    """
+    def _section(key, session, yr, label, drivers, cols):
+        infos = [session.get_driver(d) for d in drivers]
+        _render_championship_section(
+            key, session, yr, _get_round(session), label,
+            [str(i.get("Abbreviation", "")) for i in infos], [str(i.get("TeamName", "")) for i in infos], cols)
+
+    st.markdown("<div class='section-title'>🏆 Championship Progression & Title Scenarios</div>", unsafe_allow_html=True)
+    if sess2 is not None:
+        tab_t1, tab_t2 = st.tabs([f"Session 1 ({year1})", f"Session 2 ({year2})"])
+        with tab_t1:
+            _section(f"s1_{sess_key}", sess, year1, session_label, [driver1], [colour1])
+        with tab_t2:
+            _section(f"s2_{sess_key2}", sess2, year2, session_label2, [driver2], [colour2])
+    else:
+        _section(sess_key, sess, year1, session_label, _hl_drivers, _hl_colours)
+
+_frag_championship()
 
 # ── PDF Debrief Export & Footer ───────────────────────────────────────────────
 # render_export_section(session_name, driver1, driver2, figs) adds the sidebar
