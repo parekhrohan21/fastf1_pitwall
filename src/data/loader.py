@@ -1277,10 +1277,12 @@ def _resolve_openf1_session_meta(year: int, gp: str, session_type: str, event_ro
     gp_clean = str(gp).lower().replace("grand prix", "").strip()
 
     # Step 1: Filter candidate sessions matching session_type
+    # CHANGE (#214): the name decides; session_type is only a fallback. OpenF1 types a
+    # Sprint as "Race", so matching either one could load the Sprint for a Race.
     type_matches = [
-        s for s in sessions
-        if str(s.get("session_name") or "").strip().lower() in target_names
-        or str(s.get("session_type") or "").strip().lower() in target_names
+        s for s in sessions if str(s.get("session_name") or "").strip().lower() in target_names
+    ] or [
+        s for s in sessions if str(s.get("session_type") or "").strip().lower() in target_names
     ]
     if not type_matches:
         return None
