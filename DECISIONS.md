@@ -69,6 +69,7 @@ sequence; the mapping is given in each record where one exists.
 | [037](#adr-037--team-radio-placed-on-laps-by-recording-time) | Team radio placed on laps by recording time | #211 |
 | [038](#adr-038--official-overtakes-filtered-to-on-track-passes-and-placed-by-corner) | Official overtakes filtered to on-track passes and placed by corner | #212 |
 | [039](#adr-039--battles-and-drs-trains-from-interval-samples-on-green-flag-laps) | Battles and DRS trains from interval samples on green-flag laps | #213 |
+| [040](#adr-040--title-scenarios-from-official-standings-progression-from-season-results) | Title scenarios from official standings, progression from season results | #214 |
 
 ---
 
@@ -761,3 +762,27 @@ plus out-lap sector deltas $S_1, S_2, S_3$ against clean sector baselines. A sta
 - *Using the feed's own order for "car ahead"*: it changes mid-lap during passes and pit stops; the lap-end order matches the outcome rule.
 
 **Consequences & guardrails.** On real 2026 races the detector found 33 (British) and 61 (São Paulo) battles, with trains of up to 4 and 7 cars once lap 1 is skipped. A race that ends behind the Safety Car shows no battles at the end. The 1.0 s threshold is `BATTLE_CLOSE_GAP_S`, kept separate from #157's 0.8 s `BATTLE_GAP_S` (a shared name once silently changed the Clean / Dirty Air zones). Race and Sprint only. `tests/test_battles.py` (18 tests).
+
+---
+
+## ADR-040 — Title scenarios from official standings, progression from season results
+
+**Issue / PR:** #214 · `AGENT.md` Decision #57 · notes above `CHAMP_RACE_POINTS` in `src/data/loader.py`
+
+**Context.** The section needs the standings at one moment and the points after every round. Jolpica has both, but answered HTTP 429 after 16 quick requests, and two standings tables for 24 rounds would take 48. Results alone miss points changed outside a race, such as Racing Point's 15-point deduction in 2020.
+
+**Decision.**
+1. *Baseline*: official standings as of the loaded session. Race → after round N; Sprint and later sessions of that weekend → round N−1 plus the sprint's points; earlier sessions → round N−1. A race whose result is not published yet counts as still to come.
+2. *Contention*: an entry is out if someone already has more than its maximum, or the same points and more wins than it can still reach.
+3. *Leader's requirement*: the lowest constant finish that beats every rival when that rival takes the best place left each time (and the fastest-lap point in 2019–2024). If second place is not enough, the fewest wins with second place elsewhere.
+4. *Progression*: sum paged season results (about 8 requests), then compare with the official standings at the loaded round. If they differ, bisect the rounds until each change is pinned to the round where it appears.
+5. *Session swing*: OpenF1 `championship_drivers` / `championship_teams` from 2023; otherwise the Jolpica baselines before and after the session.
+
+**Maths & logic.** With $P$ points, $W$ wins and $R$ races left, and $M$ the most points still available, entry $d$ is out if some $e$ has $P_d + M < P_e$, or $P_d + M = P_e$ and $W_d + R < W_e$. The leader's points to clinch against the closest rival $r$ is $P_r + M - P_{lead} + 1$ (without the $+1$ when a tie already favours the leader on wins).
+
+**Alternatives & trade-offs.**
+- *Official standings for every round*: simple and always right, but hits the rate limit.
+- *Full countback on second and third places*: would need every result for every rival. Equal wins are shown as still open instead.
+- *Summing results without a check*: wrong for 2020 constructors.
+
+**Consequences & guardrails.** Totals match the official drivers' and constructors' standings for 2018, 2020 and 2025 (late season or final round) and 2026 round 9. Before Abu Dhabi 2025 the section gives Norris P3 or better. The worst case treats each rival separately, so it is safe but can ask for slightly more than is needed. `tests/test_championship.py` (42 tests).

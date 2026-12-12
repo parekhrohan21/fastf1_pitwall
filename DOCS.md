@@ -262,13 +262,15 @@ def load_session(year, gp, session_type, load_telemetry=True): ...
 | `_build_gap_data(sess_k, laps_df)` | `sess_key, laps_df` |
 | `_build_position_data(sess_k, laps_df)` | `sess_key, laps_df` |
 | `_fetch_team_radio(sess_k, _sess_obj)` · `_fetch_overtakes(sess_k, _sess_obj)` · `_fetch_intervals(sess_k, _sess_obj)` | `sess_key` (`ttl=600`; raw OpenF1 feed via `_fetch_openf1_feed`) |
+| `_fetch_champ_table(year, round_no, table, settled)` · `_fetch_champ_results(year, round_no, kind, settled)` · `_load_session_swing(sess_k, _sess_obj, year, round_no, session_name)` | Arguments (`ttl=600`); Jolpica replies go to the disk cache once the event is `CHAMP_SETTLED_D` (7) days old. A failed request raises `ChampFetchError`, so it is not cached (#214) |
+| `_fetch_season_points(year, settled)` · `_build_points_progression(year, full_round, partial_kinds)` | Arguments (`ttl=3600`); on disk once the season's last event is 7 days old (#214) |
 | `_load_overtakes(sess_k, _sess_obj, laps_df, ref_tel, corners_df)` | `"{sess_key}\|{reference lap}", laps_df, ref_tel, corners_df` |
 | `_load_battles(sess_k, _sess_obj, laps_df)` | `sess_key, laps_df` |
 | `_get_telemetry_for_map(lap, driver, sess_k)` | `driver, lap_num, sess_key` |
 
 `sess_key` is a string formatted as `"{year}_{gp}_{session_type}"` (e.g. `"2025_British Grand Prix_R"`).
 
-**Per-session OpenF1 feeds (#211–#213):** `team_radio`, `overtakes` and `intervals` are fetched by one helper, `_fetch_openf1_feed(endpoint, sess_k, sess_obj)`. It finds the OpenF1 `session_key` (directly on free-API sessions; FastF1 sessions are matched by start time within 3 h) and requests `/{endpoint}?session_key=…`. The response is written to the `./cache` disk cache only when the session started more than `RADIO_SETTLED_H` (6) hours ago, so a feed read during a live session (which may be partial, or HTTP 401) is never frozen on disk; the `@st.cache_data(ttl=600)` wrappers re-fetch it every 10 minutes meanwhile. Any failure returns `[]`, and each section shows its own "no data" message. `_load_team_radio` is not cached itself: building the timeline from the cached feed is cheap.
+**Per-session OpenF1 feeds (#211–#214):** `team_radio`, `overtakes`, `intervals` and `championship_*` are fetched by one helper, `_fetch_openf1_feed(endpoint, sess_k, sess_obj)`. It finds the OpenF1 `session_key` (directly on free-API sessions; FastF1 sessions are matched by start time within 3 h) and requests `/{endpoint}?session_key=…`. The response is written to the `./cache` disk cache only when the session started more than `RADIO_SETTLED_H` (6) hours ago, so a feed read during a live session (which may be partial, or HTTP 401) is never frozen on disk; the `@st.cache_data(ttl=600)` wrappers re-fetch it every 10 minutes meanwhile. Any failure returns `[]`, and each section shows its own "no data" message. `_load_team_radio` is not cached itself: building the timeline from the cached feed is cheap.
 
 **`_all_laps` pattern (cache isolation fix):**
 `_all_laps` is extracted immediately after session validation and passed to every data-builder as `laps_df: pd.DataFrame`.
@@ -416,13 +418,13 @@ Each closure returns the label for the driver (`"NOR · Norris"`), then the fall
 Use these everywhere a driver number is displayed to a user. **Never use raw driver numbers directly in the UI.**
 
 ### `_build_constructor_standings(year: int, round_no: int = None) -> list`
-Fetches season Constructors' Championship standings from Jolpi (Ergast) API. Cached using `@st.cache_data(show_spinner=False, ttl=3600)` with failure fallback.
+Fetches season Constructors' Championship standings from Jolpi (Ergast) API. Returns `None` on failure. Not cached: it runs on every full page rerun.
 
 ### `_render_constructor_standings(standings_list, highlight_teams: list, highlight_colours: list)`
 Renders Constructors' Championship standings as a styled HTML table. Highlighted rows indicate constructor teams associated with the selected driver(s).
 
 ### `_build_driver_standings(year: int, round_no: int = None) -> list`
-Fetches season Drivers' Championship standings from Jolpi (Ergast) API. Cached using `@st.cache_data(show_spinner=False, ttl=3600)` with failure fallback. Used to append total standings points to the classification table.
+Fetches season Drivers' Championship standings from Jolpi (Ergast) API. Returns `None` on failure. Not cached: it runs on every full page rerun. Used to append total standings points to the classification table.
 
 ### `get_telemetry_cached(driver, lap, sess_key) -> pd.DataFrame | None`
 Fetches and caches raw telemetry for one lap via `lap.get_car_data().add_distance()`.
@@ -649,6 +651,8 @@ render_maps_block()              ← Track Map (Speed Map, Inputs Map, Corner An
 _render_constructor_standings()  ← Constructors' Championship Standings (HTML table)
         │
 _render_final_classification()   ← Official Session Classification (HTML table)
+        │
+_render_championship_section()   ← Championship Progression & Title Scenarios: contention, clinch scenarios, session swing & points by round (#214)
 ```
 
 Each chart section follows the same pattern:
@@ -705,6 +709,7 @@ Each chart section follows the same pattern:
 | Multi-Year Comparison | Plotly dual-subplot | `_build_multi_year_comparison` | `build_multi_year_comparison_fig` | Interpolated telemetry on 500-pt distance grid. Speed overlay + continuous time delta. |
 | Constructors' Championship Standings | HTML | `_build_constructor_standings` | `_render_constructor_standings` | Jolpi (Ergast) API constructor standings |
 | Official Session Classification | HTML | `_build_final_classification` | `_render_final_classification` | `sess.results` (Q1/Q2/Q3 or Time/Status/Grid/Points), `laps_df` (for pit stop counts), and Jolpi (Ergast) API driver standings (for championship points) |
+| Championship Progression & Title Scenarios | HTML + Plotly | `_load_championship_state` + `_champ_contention` + `_load_session_swing` + `_build_points_progression` | `build_points_progression_fig` + `_render_championship_section` | Jolpica standings, race and sprint results, season schedule; OpenF1 `championship_drivers` / `championship_teams` |
 
 
 
@@ -965,13 +970,13 @@ CommonMark treats any line indented by ≥ 4 spaces following a blank line insid
 | Cold startup import latency | Lazy-import `matplotlib` / `src.charts.matplotlib` and `src.charts.video` only inside rendering functions (#203) |
 | Session first load (10–60s) | `@st.cache_resource(max_entries=8)` shares parsed `Session` across users + `./cache` disk persistence — subsequent loads in <1s (#203) |
 | Initial lap-section render | Laps-first `load_session(..., load_telemetry=False)` + lazy thread-safe `ensure_session_telemetry(sess)` before telemetry charts (#203) |
-| Interactive widget reruns | 9 heavy interactive sections (`Teammate Battle`, `Grid Heatmap`, `Race Control Feed`, `Team Radio`, `Overtake Map`, `Battles & DRS Trains`, `Track Map`, `Brag Video`, `Weekend Progression`) isolated via `@st.fragment` (#203) |
+| Interactive widget reruns | 10 heavy interactive sections (`Teammate Battle`, `Grid Heatmap`, `Race Control Feed`, `Team Radio`, `Overtake Map`, `Battles & DRS Trains`, `Championship`, `Track Map`, `Brag Video`, `Weekend Progression`) isolated via `@st.fragment` (#203) |
 | Race replay animation build | Cached in `st.session_state`; only built on button click |
 | Telemetry per lap | Cached in `st.session_state` under compound key (`sess_key2 or sess_key` for Driver 2, #209) |
 | Leaderboard (all drivers) | `@st.cache_data` per session key |
 | Gap to Leader (all drivers) | `@st.cache_data` per session key |
 | Driver name labels | `_build_driver_labels(sess)` on each run (cheap, reads loaded driver info), wrapped per session by `_make_fmt_driver` into `_fmt_driver1` / `_fmt_driver2` closures |
-| Standings & schedule fetches | `@st.cache_data(show_spinner=False, ttl=3600)` on `load_schedule`, driver standings, and constructor standings |
+| Standings & schedule fetches | `@st.cache_data(show_spinner=False, ttl=3600)` on `load_schedule`; the championship section caches its own standings (#214). The two standings tables above it are fetched on each full rerun |
 
 The heaviest single operation is `sess.load()` on first call. Everything else is sub-second once the session is cached.
 
@@ -985,13 +990,16 @@ The dashboard contains an automated unit testing suite targeting data-wrangling 
 
 ### Unit Tests (`pytest`)
 
-The tests reside in the `tests/` directory (290 tests across 32 modules):
+The tests reside in the `tests/` directory (338 tests across 35 modules):
 - `tests/__init__.py`: Package initialisation.
 - `tests/conftest.py`: Reusable `pytest` fixtures providing static mock `results` and `laps` DataFrames.
 - `tests/test_chart_fixes_204.py`: Regression tests for `#204` / `#205`–`#210` (`_fmt_sec`, `_build_gap_data`, and `_build_position_data` imports in `components.py`, unique `st.plotly_chart` keys across Track Map / Traction / Session-Compare tabs, `get_telemetry_cached` lap & session isolation, and `build_weather_correlation_fig` pace-only fallback when `TrackTemp` is absent).
 - `tests/test_cache_and_perf.py`: Unified `./cache` directory (`FASTF1_CACHE_DIR` override and `src/data/cache` fallback), `@st.cache_resource` session sharing (`load_session`) and `.clear()`, lazy `ensure_session_telemetry()`, and `@st.cache_data` on `load_schedule`.
 - `tests/test_launch_analysis.py`: Standing-start reaction time latency, first-crossing 0–100 km/h and 0–200 km/h interpolation (ignoring later-lap deceleration), clutch bite-point throttle hold and RPM drop, wheelspin and throttle-feather slip detection, Turn 1 braking point fallback, synthetic and rolling-start rejection, Lap 1 leaderboard construction, and the 3-panel Plotly launch figure.
 - `tests/test_corner_geometry.py`: Curvature of a known circle/ellipse, hairpin minimum radius and apex-on-marker, late-apex sign, X/Y unit calibration from `Distance`, auto-detected corners, Compare Mode lateral offsets, low-confidence (> 6.5 g) flagging, and the radius map figure.
+- `tests/test_championship.py`: Race, sprint (2021 and 2022+) and fastest-lap points, contention with sprint points and ties on wins, the leader's requirement, next-event scenarios checked against every pair of results, earliest clinch, baseline by session type, unpublished results, the Jolpica swing fallback, cumulative points and pinning a deduction to its round (#214).
+- `tests/test_openf1_session_match.py`: Race, Sprint, Qualifying and Sprint Qualifying of one weekend resolve to the right OpenF1 session.
+- `tests/test_session_compare_keys.py`: No widget key in `app.py` is also written to session state.
 - `tests/test_battles.py`: Close-lap share, lap 1 / text intervals / pit samples ignored, SC, VSC and red flag windows, the lap-end fallback, battle start/end and splitting, Pass / Pit stop / Finish / Safety Car / Gap opened outcomes, DRS train chaining, leaderboard counts, the `_load_battles` fallback and the figures (#213).
 - `tests/test_overtakes.py`: Pit-stop and retirement classification, lapped finishers, SC restart tagging, GPS timestamp matching, trace projection, corner clustering across the start/finish line, lap-share location estimate, DRS flag, tallies, figures, empty feeds and the disk-cache rule (#212).
 - `tests/test_team_radio.py`: Date-to-lap mapping, recording-time correction, per-driver laps, rejected clips, empty responses, SC/VSC/red flag wording, session matching, disk-cache rule and the timeline figure (#211).
@@ -1064,12 +1072,13 @@ Run this after any significant change:
 - [ ] Lap Time History **Mark battles** checkbox (single Race/Sprint) shades the selected drivers' battles with staggered labels
 - [ ] Official Overtake Map shows passes on the circuit, the corner ranking and the per-driver table (Race/Sprint, 2023+)
 - [ ] Battle & DRS Train Detector shows 4 cards, the chasing/defending Gantt, DRS trains per lap, minutes within 1 s and the leaderboard; its caption names the source (intervals or lap ends)
+- [ ] Championship Progression & Title Scenarios shows 4 cards, the contention table and the session swing for both Drivers and Constructors; **Load points by round** draws the chart
 - [ ] Team Radio timeline and audio players render for a 2023+ session with radio
 - [ ] Track Map renders with speed colours, inputs map, corner analysis (4 subplots), race replay, and traction & exit profiles
 - [ ] Dark mode toggle switches all backgrounds including top bar
 - [ ] Light mode toggle reverses all backgrounds
-- [ ] Landing page (nothing loaded) shows six feature tiles in a 2×3 grid, including overtakes & battles and team radio
-- [ ] Team Radio, Overtake Map and Battle & DRS Train sections each open with a collapsed **ℹ️ How to read this** guide, and their filters show tooltips
+- [ ] Landing page (nothing loaded) shows six feature tiles in a 2×3 grid, including overtakes, battles & title scenarios and team radio
+- [ ] Team Radio, Overtake Map, Battle & DRS Train and Championship sections each have a collapsed **ℹ️ How to read this** guide, and their filters show tooltips
 
 
 
@@ -1085,7 +1094,6 @@ Items agreed by the project owner as desirable but not yet implemented:
 | Medium | **Move Track Map Section Near Top of Page** ([#217](https://github.com/parekhrohan21/fastf1_pitwall/issues/217)) | Relocate `_frag_track_map()` (`render_maps_block`) from Stage 10 up to Stage 8 right after initial pace charts while preserving `key_suffix` separation (#208). |
 | Medium | **Ghost Lap Head-to-Head Animation on Circuit Map** ([#216](https://github.com/parekhrohan21/fastf1_pitwall/issues/216)) | Animate two selected laps against each other on the circuit outline with live gap, speed and gear readout, 1–8× playback speed, and scrubber. |
 | Medium | **Safety Car / VSC Strategy Impact Analyzer** ([#215](https://github.com/parekhrohan21/fastf1_pitwall/issues/215)) | Detect SC, VSC, and Red Flag windows, compare pit stops inside them against green-flag pit loss, and track restart position changes. |
-| Medium | **Championship Points Progression & Title Scenario Calculator** ([#214](https://github.com/parekhrohan21/fastf1_pitwall/issues/214)) | Round-by-round points progression (Jolpica-F1), session points swing (OpenF1 `championship_*`), and mathematical title contention / clinch calculator. |
 | ~~High~~ | ~~**Session info header**~~ | ✅ **Done** — `_session_info_header()` renders circuit, flag, round, session type + icon, and date in a team-colour-accented banner above Driver Selection. |
 | ~~High~~ | ~~**Race position chart**~~ | ✅ **Done** — `_build_position_data()` reads `sess.laps["Position"]`; all drivers shown as faint grey lines, selected driver(s) overlaid in team colour. Y-axis inverted (P1 at top). Gracefully hidden on non-race sessions. |
 | ~~Medium~~ | ~~**Pit stop summary table**~~ | ✅ **Done** — `_build_pit_stops()` reads `PitInTime`/`PitOutTime`; renders stop #, lap, duration, From/To compound per driver. |
@@ -1119,10 +1127,11 @@ Items agreed by the project owner as desirable but not yet implemented:
 | ~~High~~ | ~~**Gear Shift Strategy & RPM Power Band Optimization**~~ | ✅ **Done** — Added powertrain telemetry analytics in `_calculate_gear_shift_metrics`, `build_gear_shift_fig`, and `_render_gear_analysis_section`. Detects tactical short-shifts, redline shifts, and gear distributions with Plotly dual-subplot visualizations. |
 | ~~High~~ | ~~**Speed Trap & Intermediate Velocity Radar Breakdown**~~ | ✅ **Done** — Added grid-wide speed trap and intermediate velocity analytics in `_calculate_speed_trap_metrics`, `build_speed_trap_radar_fig`, `build_speed_trap_bar_fig`, and `_render_speed_trap_section`. Evaluates ST, I1, I2, FL, DRS deltas, and constructor/PU hierarchies with polar radars and grouped bars. |
 | ~~High~~ | ~~**Fuel-Corrected Pure Tyre Degradation & Fuel Burn Decoupler**~~ | ✅ **Done** — Added pure mechanical tyre wear decoupling in `_build_fuel_decoupled_tyre_deg`, `build_tyre_deg_fig`, and `render_fuel_decoupled_deg_metrics`. Removes race fuel mass burn gains (~0.035 s/lap) to isolate true degradation rate, fuel masking offsets, and unmasked thermal cliff laps. |
-| ~~High~~ | ~~**Architecture Decision Records (DECISIONS.md)**~~ ([#172](https://github.com/parekhrohan21/fastf1_pitwall/issues/172)) | ✅ **Done** — `DECISIONS.md` holds 39 ADRs (`ADR-001`–`ADR-039`) in a fixed format (context, decision, maths, alternatives, consequences) covering the TLS bypass, cache safety, modular split, tyre and fuel models, track evolution, traction, dirty air, the brag video, zero-auth OpenF1/MultiViewer/Jolpica pipeline, corner geometry, micro-sector deltas, standing-start launch telemetry, shared `@st.cache_resource` lazy telemetry, and widget-key / Markdown HTML / historical weather guardrails. Older records are marked *(reconstructed)*. |
+| ~~High~~ | ~~**Architecture Decision Records (DECISIONS.md)**~~ ([#172](https://github.com/parekhrohan21/fastf1_pitwall/issues/172)) | ✅ **Done** — `DECISIONS.md` holds 40 ADRs (`ADR-001`–`ADR-040`) in a fixed format (context, decision, maths, alternatives, consequences) covering the TLS bypass, cache safety, modular split, tyre and fuel models, track evolution, traction, dirty air, the brag video, zero-auth OpenF1/MultiViewer/Jolpica pipeline, corner geometry, micro-sector deltas, standing-start launch telemetry, shared `@st.cache_resource` lazy telemetry, and widget-key / Markdown HTML / historical weather guardrails. Older records are marked *(reconstructed)*. |
 | ~~High~~ | ~~**Tire Stint Pace Degradation Matrix & Pit Window Re-optimisation Simulator**~~ ([#196](https://github.com/parekhrohan21/fastf1_pitwall/issues/196)) | ✅ **Done** — `_build_compound_deg_models` pools fuel-decoupled stint regressions across the field into zero-fuel pace models per dry compound (`SOFT`, `MEDIUM`, `HARD`) with a quadratic cliff penalty; `_optimise_strategies` exhaustively solves 0/1/2-stop plans via prefix sums and computes ±1 s pit windows; `_analyse_undercut_risk` evaluates ±3-lap undercut threats and rejoin traffic; `build_strategy_timeline_fig`, `build_deg_matrix_fig`, and `_render_strategy_simulator_section` render the UI (Race / Sprint only). |
 | ~~High~~ | ~~**Driver Driving Style DNA & Apex Aggression Spider Radar**~~ ([#197](https://github.com/parekhrohan21/fastf1_pitwall/issues/197)) | ✅ **Done** — `_calculate_driving_style_dna` extracts 6 normalised (0–100) driving style dimensions (trail-braking modulation, throttle ramp aggression, steering/trajectory smoothness, gear shift RPM exploitation, apex speed commitment, and high-speed aero confidence), `_classify_driving_style` assigns an archetype badge (`Aggressive Trail-Braker`, `Early Throttle Committer`, `Smooth Momentum Driver`, `High-Speed Aero Specialist`, `Rev-Band Exploiter`, `Balanced All-Rounder`), `build_driving_style_dna_fig` renders the 6-axis `go.Scatterpolar` spider radar with a reference benchmark envelope, and `_render_driving_style_dna_section` renders the archetype cards and telemetry signature table. |
 | ~~Medium~~ | ~~**Corner Geometry & Minimum Radius Apex Trajectory Curvature Analysis**~~ ([#198](https://github.com/parekhrohan21/fastf1_pitwall/issues/198)) | ✅ **Done** — `_build_corner_geometry` computes the radius-of-curvature profile and per-corner geometric apex vs the official marker; `build_corner_geometry_fig` draws the radius-coloured racing line; Compare Mode adds apex deltas and entry/apex/exit lateral offsets. |
+| ~~Medium~~ | ~~**Championship Points Progression & Title Scenario Calculator**~~ ([#214](https://github.com/parekhrohan21/fastf1_pitwall/issues/214)) | ✅ **Done** — Contention table, leader's requirement, next-event scenarios, earliest clinch, session points swing and points by round for drivers and constructors (`_render_championship_section`). |
 | ~~Medium~~ | ~~**Battle & DRS Train Detector**~~ ([#213](https://github.com/parekhrohan21/fastf1_pitwall/issues/213)) | ✅ **Done** — `_close_laps_from_intervals` marks laps within 1.0 s of the car ahead from OpenF1 `intervals` (lap-end gaps as a fallback); `_detect_battles` and `_detect_trains` find battles with outcomes and 3+ car DRS trains; `_render_battles_section` shows a Gantt, trains per lap and a time-within-1 s leaderboard, and Lap Time History can shade battle windows. |
 | ~~Medium~~ | ~~**Official Overtake Map & Per-Corner Hotspots**~~ ([#212](https://github.com/parekhrohan21/fastf1_pitwall/issues/212)) | ✅ **Done** — `_classify_overtakes` separates on-track passes from pit-stop and retiring-car swaps; `_locate_overtakes` places them by GPS or lap timing at the nearest corner; `_render_overtakes_section` shows the map, corner ranking, per-driver tally and a cross-check with the lap-position estimate. |
 | ~~Low~~ | ~~**Team Radio Timeline & Playback**~~ ([#211](https://github.com/parekhrohan21/fastf1_pitwall/issues/211)) | ✅ **Done** — `_build_team_radio` places OpenF1 `team_radio` clips on laps; `build_team_radio_fig` draws them beside SC, VSC and red flag starts; `_render_team_radio_section` adds filters and audio players. |
@@ -1145,6 +1154,8 @@ Every resolved GitHub issue and pull request in the repository is logged below i
 > [!NOTE]
 > **GitHub ID Numbering**: GitHub utilizes a single, unified auto-incrementing ID counter for both **Issues** and **Pull Requests**. IDs between #85 and #100 (e.g. #86–#99) represent feature and documentation Pull Requests opened during development.
 
+- **Issue #214** (`feat: Championship Points Progression & Title Scenario Calculator`): Added the `CHAMP_*` points tables, `_load_championship_state`, `_champ_contention`, `_leader_requirement`, `_next_event_scenarios`, `_earliest_clinch`, `_magic_number`, `_load_session_swing` and `_build_points_progression` to `src/data/loader.py`; `build_points_progression_fig` to `src/charts/plotly.py`; `_render_championship_section` to `src/ui/components.py`; the `_frag_championship` fragment to `app.py`; and 42 tests in `tests/test_championship.py`.
+- **Fixes found during #214** (commits `4051935`, `2a78ee0`, `686d981`): `_resolve_openf1_session_meta` matches by session name before `session_type`, which had loaded the Sprint for the Race on 17 sprint weekends and the Sprint Shootout for Qualifying on the six 2023 ones; the Session 2 sidebar widgets use `year2_select` / `session2_select`, as their old keys clashed with the stored session and crashed session compare; export buttons and highlighted drivers no longer repeat when the same driver is on both sides.
 - **In-app help for #211–#213** (commits `c5f2e26`, `9fdabdb`): The landing welcome card gained two tiles (overtake map & battles; team radio & race control). `_render_team_radio_section`, `_render_overtakes_section` and `_render_battles_section` each open with a collapsed `st.expander("ℹ️ How to read this")` (the battle guide reads its thresholds from `BATTLE_CLOSE_GAP_S`, `BATTLE_MIN_LAPS` and `BATTLE_TRAIN_MIN`, so it stays correct if they change), and their filters plus Lap Time History's **Mark battles** checkbox carry `help=` tooltips.
 - **Issue #213** (`feat: Battle & DRS Train Detector from car-to-car intervals`): Added a shared `_fetch_openf1_feed`, plus `_fetch_intervals`, `_neutral_windows`, `_car_ahead_by_lap`, `_close_laps_from_intervals`, `_close_laps_from_lap_ends`, `_detect_battles`, `_detect_trains`, `_battle_leaderboard` and `_load_battles` to `src/data/loader.py`; `build_battle_gantt_fig`, `build_drs_train_fig`, `build_close_time_fig` and `add_battle_windows` to `src/charts/plotly.py`; `_render_battles_section` to `src/ui/components.py`; the `_frag_battles` fragment and a **Mark battles** option on Lap Time History to `app.py`; and 18 tests in `tests/test_battles.py`.
 - **Issue #212** (`feat: Official Overtake Map & Per-Corner Overtaking Hotspots`): Added `_fetch_overtakes`, `_classify_overtakes`, `_locate_overtakes`, `_overtake_tables` and `_load_overtakes` (plus shared `_session_t0_utc` / `_session_rc_df`) to `src/data/loader.py`, `build_overtake_map_fig` and `build_overtake_hotspots_fig` to `src/charts/plotly.py`, `_render_overtakes_section` to `src/ui/components.py`, the `_frag_overtakes` fragment to `app.py`, and 16 tests in `tests/test_overtakes.py`.
