@@ -3871,3 +3871,50 @@ def add_battle_windows(fig: go.Figure, battles: pd.DataFrame | None, drivers: li
                       annotation_font=dict(size=9, color=_OVERTAKE_TEXT))
         n += 1
     return n
+
+
+# ── Championship points progression (Issue #214) ──────────────────────────────
+def build_points_progression_fig(points: pd.DataFrame | None, labels: dict, events: dict,
+                                 highlight: dict, adjustments: list[dict] | None = None) -> go.Figure | None:
+    """
+    Cumulative championship points by round, one line per driver or constructor.
+
+    `highlight` maps id -> colour: those lines are drawn last, thick and labelled at the
+    end. The rest are thin grey lines, named on hover; the leader is always labelled.
+    A second line in an already used colour (teammates) is dashed. `adjustments` marks
+    highlighted entries' points that were added or taken away outside the results.
+    """
+    if points is None or points.empty:
+        return None
+    rounds = [int(r) for r in points.index]
+    names = [events.get(r, "") for r in rounds]
+    leader = points.iloc[-1].idxmax()
+    fig, used = go.Figure(), set()
+    for who in sorted(points.columns, key=lambda c: (c in highlight, points[c].iloc[-1])):
+        hl, colour = who in highlight, highlight.get(who, "rgba(138,143,152,0.45)")
+        dash = "dash" if hl and colour.lower() in used else "solid"
+        if hl:
+            used.add(colour.lower())
+        label = labels.get(who, who)
+        fig.add_trace(go.Scatter(
+            x=rounds, y=points[who], name=label, showlegend=False,
+            mode="lines+markers", line=dict(color=colour, width=3 if hl else 1.2, dash=dash), marker=dict(size=6 if hl else 3),
+            customdata=names, hovertemplate=f"{label} · Round %{{x}} %{{customdata}}: %{{y:g}} pts<extra></extra>",
+        ))
+    # Line-end labels, pushed apart so two close totals stay readable
+    gap, floor = max(points.iloc[-1].max(), 1.0) * 0.045, None
+    for who in sorted(set(highlight) & set(points.columns) | {leader}, key=lambda c: points[c].iloc[-1]):
+        y = points[who].iloc[-1]
+        floor = y if floor is None else max(y, floor + gap)
+        fig.add_annotation(x=rounds[-1], y=floor, text=f"<b>{labels.get(who, who)}</b>", showarrow=False, xanchor="left", xshift=8,
+                           font=dict(size=12, color=highlight.get(who, _OVERTAKE_TEXT)))
+    for a in adjustments or []:
+        if a["id"] in highlight and a["round"] in points.index:
+            fig.add_annotation(x=a["round"], y=points.at[a["round"], a["id"]], text=f"{a['points']:+g} pts", showarrow=True,
+                               arrowhead=2, ay=-28, ax=0, font=dict(size=10, color=_OVERTAKE_TEXT))
+    fig.update_xaxes(title_text="Round", tickmode="linear" if len(rounds) <= 12 else "auto", dtick=1 if len(rounds) <= 12 else None,
+                     gridcolor="rgba(128,128,128,0.12)")
+    fig.update_yaxes(title_text="Points", rangemode="tozero", gridcolor="rgba(128,128,128,0.18)")
+    fig.update_layout(height=440, margin=dict(l=50, r=95, t=15, b=45), hovermode="closest",
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    return fig
