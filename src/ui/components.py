@@ -1382,7 +1382,7 @@ def render_telemetry_export_panel(
                 mime=meta["mime"],
                 disabled=(data1 == b"" or data1 is None),
                 width="stretch",
-                key=f"dl_btn_{driver1}_{meta['ext']}",
+                key=f"dl_btn_d1_{driver1}_{meta['ext']}",
             )
 
         # ── Driver 2 download (comparison mode only)
@@ -1398,7 +1398,7 @@ def render_telemetry_export_panel(
                     mime=meta["mime"],
                     disabled=(data2 == b"" or data2 is None),
                     width="stretch",
-                    key=f"dl_btn_{driver2}_{meta['ext']}",
+                    key=f"dl_btn_d2_{driver2}_{meta['ext']}",
                 )
 
 
