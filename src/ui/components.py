@@ -40,7 +40,10 @@ from src.data.loader import (
     _build_corner_geometry_cached, _compare_corner_lines, _build_microsector_delta_cached,
     _build_launch_analysis_data, _load_team_radio,
     _load_overtakes, _overtake_tables,
-    _load_battles, BATTLE_CLOSE_GAP_S, BATTLE_MIN_LAPS, BATTLE_TRAIN_MIN
+    _load_battles, BATTLE_CLOSE_GAP_S, BATTLE_MIN_LAPS, BATTLE_TRAIN_MIN,
+    CHAMP_NO_POINTS, ChampFetchError, _build_points_progression, _champ_contention, _champ_fl_point,
+    _champ_max_left, _champ_points, _earliest_clinch, _leader_requirement, _load_championship_state,
+    _load_session_swing, _magic_number, _next_event_scenarios
 )
 from src.charts.plotly import (
     _lap_history_fig, _fuel_pace_fig, _stint_fig, _gap_chart_fig,
@@ -54,7 +57,7 @@ from src.charts.plotly import (
     build_driving_style_dna_fig, build_corner_geometry_fig, build_microsector_streamgraph_fig,
     build_launch_analysis_fig, build_team_radio_fig,
     build_overtake_map_fig, build_overtake_hotspots_fig,
-    build_battle_gantt_fig, build_drs_train_fig, build_close_time_fig
+    build_battle_gantt_fig, build_drs_train_fig, build_close_time_fig, build_points_progression_fig
 )
 # CHANGE (#203): Defer importing src.charts.video (Pillow / imageio) until _render_brag_video_section runs.
 
@@ -4889,3 +4892,236 @@ def _render_battles_section(sess_k: str, sess_obj, laps_df: pd.DataFrame, sessio
     st.caption(src + f" A battle is {BATTLE_MIN_LAPS}+ close laps in a row between the same two cars; its outcome "
                "comes from the order on the lap after. Lap 1, Safety Car, VSC and red-flag periods and pit stops "
                "are left out.")
+
+
+# ── Championship Progression & Title Scenarios (Issue #214) ───────────────────
+CHAMP_STATUS_TEXT = {
+    "champion": "Champion", "leader": "Leader", "alive": "In contention",
+    "countback": "Needs a points tie", "out": "Out",
+}
+CHAMP_NEXT_RIVALS = 4   # rivals shown as columns in the next-event table
+
+
+def _champ_table_html(heads: list[str], rows: list[tuple[list[str], str, float]]) -> str:
+    """HTML table in the standings style. Each row is (cells, accent colour or "", opacity); the second column is left-aligned."""
+    th = "".join(f"<th style='padding:8px 10px; text-align:{'left' if i == 1 else 'center'};'>{h}</th>" for i, h in enumerate(heads))
+    body = ""
+    for cells, accent, opacity in rows:
+        tds = "".join(f"<td style='padding:7px 10px; text-align:{'left' if i == 1 else 'center'};'>{c}</td>" for i, c in enumerate(cells))
+        style = f"background:{accent}18; border-left:3px solid {accent};" if accent else "border-left:3px solid transparent;"
+        body += f"<tr style='{style} opacity:{opacity};'>{tds}</tr>"
+    return (
+        "<div style='overflow-x:auto; border-radius:12px; border:1px solid rgba(128,128,128,0.15); margin-bottom:16px;'>"
+        "<table style='width:100%; border-collapse:collapse; font-size:13px;'>"
+        "<thead><tr style='border-bottom:1px solid rgba(128,128,128,0.2); opacity:0.6; font-size:10px; "
+        f"letter-spacing:1.5px; text-transform:uppercase;'>{th}</tr></thead><tbody>{body}</tbody></table></div>"
+    )
+
+
+def _champ_event_name(event: dict) -> str:
+    """"Qatar Grand Prix sprint" / "Qatar Grand Prix" for an event-left record."""
+    return event["event"] + (" sprint" if event["kind"] == "Sprint" else "")
+
+
+def _champ_count_text(left: list[dict]) -> str:
+    """"3 races + 1 sprint" for the events left."""
+    races = sum(e["kind"] == "Race" for e in left)
+    sprints = len(left) - races
+    text = f"{races} race{'' if races == 1 else 's'}"
+    return text + (f" + {sprints} sprint{'' if sprints == 1 else 's'}" if sprints else "")
+
+
+def _champ_requirement_text(req: dict | None, leader: str) -> str:
+    """One sentence saying what the leading driver needs to be champion whatever the rivals do."""
+    if not req:
+        return ""
+    if "impossible" in req:
+        return (f"**{leader}** cannot be sure of the title on their own results: even winning everything left, "
+                "a rival finishing second each time would still be level or ahead.")
+    if req.get("finish") == 1:
+        return f"**{leader}** is sure of the title by winning everything left, whatever the rivals do."
+    if "finish" in req:
+        return f"**{leader}** is sure of the title by finishing **P{req['finish']} or better** in everything left, whatever the rivals do."
+    wins = []
+    if req["race_wins"]:
+        wins.append(f"{req['race_wins']} race win{'' if req['race_wins'] == 1 else 's'}")
+    if req["sprint_wins"]:
+        wins.append(f"{req['sprint_wins']} sprint win{'' if req['sprint_wins'] == 1 else 's'}")
+    return f"**{leader}** is sure of the title with **{' and '.join(wins)}**, plus second place in everything else left, whatever the rivals do."
+
+
+def _champ_limit_text(limit: int, kind: str, year: int) -> str:
+    """A rival's best allowed finish as text: "any finish", "P5 or lower" or "no points"."""
+    if limit == 1:
+        return "any finish"
+    return "no points" if limit >= CHAMP_NO_POINTS or not _champ_points(year, kind, limit) else f"P{limit} or lower"
+
+
+def _render_championship_section(
+    sess_k: str,
+    sess,
+    year: int,
+    round_no: int | None,
+    session_name: str,
+    driver_codes: list[str],
+    teams: list[str],
+    colours: list[str],
+) -> None:
+    """
+    Render title contention, the leader's requirement, next-event scenarios, the loaded
+    session's points swing and the points-by-round chart, for drivers or constructors.
+    """
+    # CHANGE (#214): scenarios load straight away (a few cached standings requests);
+    # the points-by-round chart needs the whole season's results, so it has a button.
+    try:
+        state = _load_championship_state(year, round_no, session_name) if round_no else None
+    except ChampFetchError:
+        st.info("ℹ️ The standings service (Jolpica) did not answer or is limiting requests. Try again in a minute.")
+        return
+    if state is None:
+        st.info("ℹ️ No championship standings for this session (testing, or no round number).")
+        return
+    if not state["drivers"]:
+        st.info(f"ℹ️ No points have been scored yet going into round {round_no}, so every driver is still in contention.")
+        return
+
+    table = "constructors" if st.radio(
+        "Championship", ["Drivers", "Constructors"], horizontal=True, key=f"champ_table_{sess_k}",
+        help="Which championship the cards, tables and chart below describe.") == "Constructors" else "drivers"
+    left = state["left"]
+    rows = _champ_contention(state[table], left, year, table)
+
+    def _accent(row):
+        """Selected-driver (or their team's) colour for a row, "" when it is not selected."""
+        keys = zip(driver_codes if table == "drivers" else teams, colours)
+        return next((c for k, c in keys if k and (k == row["label"] if table == "drivers" else is_same_team(k, row["label"]))), "")
+
+    def _who(row, bold=False):
+        """Name cell with the team colour bar."""
+        bar = (f"<span style='display:inline-block; width:4px; height:12px; background:{get_constructor_colour(row['team'])}; "
+               "margin-right:6px; vertical-align:middle;'></span>")
+        return f"{bar}<span style='font-weight:{600 if bold else 400};'>{row['name']}</span>"
+
+    st.caption(f"Standings {state['label']}." + (
+        " The result of the loaded session is not published yet, so it still counts as to come." if state["pending"] else ""))
+
+    # ── Cards ──
+    lead, alive = rows[0], [r for r in rows if r["status"] != "out"]
+    decided = lead["status"] == "champion"
+    most = _champ_max_left(year, left, table)
+    accent = get_constructor_colour(lead["team"])
+    magic = _magic_number(rows, left, year, table)
+    second = rows[1] if len(rows) > 1 else None
+    cards = [
+        ("Champion" if decided else "Leader", lead["name"], f"{lead['points']:g} pts"
+         + (f" · {lead['points'] - second['points']:g} ahead of {second['label']}" if second else ""), "Points lead over second place."),
+        ("Still Available", f"{most:g} pts", _champ_count_text(left) if left else "season over",
+         "The most one " + ("driver can score: first place in every race and sprint left." if table == "drivers"
+                            else "team can score: first and second in every race and sprint left.")),
+        ("In Contention", str(len(alive)), "title decided" if decided else "can still win the title",
+         "Entries whose best possible total still reaches everyone else's points today."),
+        ("Points to Clinch", f"{magic['points']:g}" if magic else "—",
+         f"scored by {lead['label']} or dropped by {magic['rival']['label']}" if magic else "nothing left to clinch" if decided else "",
+         "The title is safe once the points the leader scores plus the points the closest rival fails to take "
+         "from their maximum add up to this number."),
+    ]
+    for col, (title, value, sub, tip) in zip(st.columns(4), cards):
+        col.markdown(
+            f"<div class='metric-card' title=\"{tip}\" style='--accent:{accent}; margin-bottom:14px;'>"
+            f"<div class='metric-label'>{title}</div>"
+            f"<div class='metric-value' style='font-size: clamp(15px, 1.7vw, 21px);'>{value}</div>"
+            f"<div style='font-size:11px; opacity:0.7; margin-top:2px;'>{sub}</div></div>", unsafe_allow_html=True)
+
+    # ── What the leader needs ──
+    if not decided and left:
+        if table == "drivers":
+            st.markdown(_champ_requirement_text(_leader_requirement(rows, left, year), lead["name"]))
+        earliest = _earliest_clinch(rows, left, year, table)
+        scenarios = _next_event_scenarios(rows, left, year) if table == "drivers" else []
+        if scenarios:
+            st.markdown(f"**How {lead['name']} can win the title at the next event, the {_champ_event_name(left[0])}**")
+            rivals = sorted((r for r in alive if r is not lead), key=lambda r: -r["points"])
+            # Show the closest rivals, and any other rival who would not be out with any finish
+            shown = [r for i, r in enumerate(rivals) if i < CHAMP_NEXT_RIVALS or any(s["rivals"][r["id"]] > 1 for s in scenarios)]
+            body = []
+            for s in scenarios:
+                finish = f"P{s['finish']}" if s["finish"] < CHAMP_NO_POINTS else "No points"
+                body.append(([finish, ", ".join(
+                    f"{r['label']}: {_champ_limit_text(s['rivals'][r['id']], left[0]['kind'], year)}" for r in shown)], "", 1.0))
+            st.markdown(_champ_table_html([f"{lead['label']} finishes", "and the rivals finish"], body), unsafe_allow_html=True)
+        elif earliest is not None:
+            st.markdown(f"The title can be won at the **{_champ_event_name(earliest)}** (round {earliest['round']}) at the earliest, "
+                        f"if {lead['label']} takes maximum points until then and the rivals score nothing.")
+
+    # ── Contention table ──
+    body = []
+    for pos, r in enumerate(rows, 1):
+        body.append(([str(pos), _who(r, bool(_accent(r))), f"<b>{r['points']:g}</b>", f"−{r['gap']:g}" if r["gap"] else "—",
+                      str(r["wins"]), f"{r['max']:g}", CHAMP_STATUS_TEXT[r["status"]]],
+                     _accent(r), 0.55 if r["status"] == "out" and not _accent(r) else 1.0))
+    st.markdown("**Who can still win it**" if not decided else "**Standings (title decided)**")
+    st.markdown(_champ_table_html(["Pos", "Driver" if table == "drivers" else "Constructor", "Points", "Gap", "Wins", "Max possible", "Status"],
+                                  body), unsafe_allow_html=True)
+
+    # ── This session's swing ──
+    try:
+        swing = _load_session_swing(sess_k, sess, year, round_no, session_name)
+    except ChampFetchError:
+        swing = None
+        st.caption("This session's points swing is unavailable: the standings service did not answer.")
+    if swing and swing[table]:
+        body, names = [], {r["label"]: r["name"] for r in rows}
+        for r in swing[table]:
+            r = {**r, "name": names.get(r["label"], r["name"])}   # OpenF1 writes surnames in capitals
+            if not r["gained"] and not _accent(r) and r["pos_start"] == r["pos_current"]:
+                continue   # nothing happened to them in this session
+            move = (r["pos_start"] - r["pos_current"]) if r["pos_start"] and r["pos_current"] else 0
+            arrow = (f"<span style='color:#22a565;'>▲ {move}</span>" if move > 0
+                     else f"<span style='color:#e0483e;'>▼ {-move}</span>" if move < 0 else "—")
+            body.append(([str(r["pos_current"] or "—"), _who(r, bool(_accent(r))), f"{r['start']:g}", f"<b>{r['gained']:+g}</b>" if r["gained"] else "0",
+                          f"{r['current']:g}", arrow], _accent(r), 1.0))
+        st.markdown("**What this session changed**")
+        st.markdown(_champ_table_html(["Pos", "Driver" if table == "drivers" else "Constructor", "Before", "Change", "After", "Places"], body),
+                    unsafe_allow_html=True)
+        st.caption(f"Source: {swing['source']}. Entries who neither scored nor changed place are left out.")
+
+    # ── Points by round (button-gated) ──
+    st.markdown("**Points by round**")
+    flag, slot = f"champ_prog_{sess_k}", st.empty()
+    if st.session_state.get(flag):
+        try:
+            with st.spinner("Loading the season's results…"):
+                prog = _build_points_progression(year, state["full_round"], tuple(k for k in state["done"] if k == "Sprint"))
+        except ChampFetchError:
+            prog = None
+            st.session_state[flag] = False   # brings the button back so it can be retried
+            st.info("ℹ️ The standings service (Jolpica) is limiting requests. Wait a minute and load again; "
+                    "finished seasons carry on from what was already downloaded.")
+        if prog:
+            data = prog[table]
+            highlight = {r["id"]: _accent(r) for r in rows if _accent(r) and r["id"] in data["points"].columns}
+            fig = build_points_progression_fig(data["points"], data["labels"], prog["events"], highlight, data["adjustments"])
+            st.plotly_chart(fig, width="stretch", key=f"champ_prog_fig_{sess_k}_{table}")
+            for a in data["adjustments"]:
+                st.caption(f"{data['labels'].get(a['id'], a['id'])}: {a['points']:+g} points at round {a['round']}, "
+                           "from the official standings (a penalty or correction outside the race results).")
+    if not st.session_state.get(flag):
+        # A callback sets the flag before the rerun, so the button is gone once the chart shows
+        slot.button("Load points by round", key=f"btn_{flag}", on_click=st.session_state.__setitem__, args=(flag, True),
+                    help="Downloads every race and sprint result of the season (about 8 requests).")
+
+    with st.expander("ℹ️ How to read this"):
+        fl = _champ_fl_point(year, "Race")
+        st.markdown(
+            "- **Max possible** is today's points plus everything still available. Someone is **Out** when a rival already "
+            "has more than that.\n"
+            "- **Needs a points tie** means their best total only equals a rival's points, so the title would go to "
+            "whoever has more wins (then more second places, and so on). Sprint wins do not count for this.\n"
+            f"- A race win pays {_champ_points(year, 'Race', 1)} points and a sprint win {_champ_points(year, 'Sprint', 1)} this season"
+            + (", plus 1 for the fastest lap in a race when finishing in the top ten.\n" if fl else ".\n")
+            + "- What the leader needs assumes the worst: the same rival takes the best place left every time"
+            + (", with the fastest lap" if fl else "") + ". In practice the title is often settled earlier.\n"
+            "- The scenarios start from the moment the loaded session ended, so loading an older race shows the title fight "
+            "as it stood that day. Practice and qualifying use the standings going into the race.\n"
+            "- Ties that would depend on second places are treated as still open."
+        )
