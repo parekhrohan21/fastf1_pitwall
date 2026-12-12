@@ -8,7 +8,7 @@ Select a season, Grand Prix, session, driver and lap, then explore:
 - **Corners & driving style:** braking dynamics, corner exit traction, gear shift strategy, **standing-start launch telemetry** (reaction time, 0–100/200 km/h & clutch bite), **corner geometry** (radius-coloured racing line and early/late apex) and the Driving Style DNA radar.
 - **Pace, tyres & strategy:** lap time history, fuel-adjusted pace, tyre stint timelines and degradation, the pit window and strategy re-optimisation simulator, pit lane transit loss, clean vs dirty air pace, the **official overtake map** (every on-track pass by corner), and **battles & DRS trains** (who spent the race within 1 s of whom).
 - **Drivers & teams:** driver headshots and summaries, intra-team teammate battles, speed trap radars, fastest laps leaderboards and full race-weekend progression.
-- **Track & race overview:** interactive track maps, full animated race replays, **team radio clips** placed on the lap they were recorded, weather correlation, track evolution, classifications and championship standings.
+- **Track & race overview:** interactive track maps, full animated race replays, **team radio clips** placed on the lap they were recorded, weather correlation, track evolution, classifications and championship standings, and the **title fight** (who can still win it, what the leader needs, and points by round).
 - **Share & export:** telemetry export (CSV / Parquet / JSON), Post-Race Debrief PDFs and telemetry latent-space brag videos.
 
 **Quick Navigation:** [🚀 Quick Start](#-quick-start) · [🛠 Prerequisites & Requirements](#-prerequisites--system-requirements) · [⚙️ Configuration](#%EF%B8%8F-configuration) · [✨ Key Features](#-key-features) · [📚 How to Use the Dashboard](#-how-to-use-the-dashboard) · [📁 Project Structure](#-project-structure) · [🧑‍💻 Development Workflow](#-contributing--development-workflow) · [⚠️ Troubleshooting](#%EF%B8%8F-known-limitations--troubleshooting) · [📜 Roadmap & Changelog](#-solved-issues--changelog)
@@ -108,7 +108,7 @@ The application is built on a modern, high-performance telemetry analytics stack
 | **`fpdf2`** & **`Pillow`** | `≥ 2.7.5` / `≥ 10.0.0` | Broadcast-quality Post-Race Debrief PDF generation engine with high-DPI figure captures. |
 | **`kaleido`** | `≥ 0.2.1` | Static image rendering engine for Plotly figures during report compilation. |
 | **`imageio`** & **`imageio-ffmpeg`** | `≥ 2.34.0` / `≥ 0.5.1` | H.264 MP4 encoding for the Brag Video (optional: without them the clip falls back to an animated GIF built with Pillow). |
-| **`pytest`** & **`pytest-mock`** | `≥ 8.0.0` / `≥ 3.12.0` | Automated test suite execution (**290 unit/integration tests across 32 dedicated modules**). |
+| **`pytest`** & **`pytest-mock`** | `≥ 8.0.0` / `≥ 3.12.0` | Automated test suite execution (**338 unit/integration tests across 35 dedicated modules**). |
 
 > [!IMPORTANT]
 > **Streamlit Version Warning**: The dashboard strictly utilizes Streamlit's modern `width='stretch'` / `width='content'` parameterization. Running on older Streamlit versions (< 1.44.0) will cause deprecation warnings or layout rendering errors. Always use the pinned dependencies in `requirements.txt`.
@@ -186,6 +186,7 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 - **Battle & DRS Train Detector** ([#213](https://github.com/parekhrohan21/fastf1_pitwall/issues/213)): Race and Sprint only. From OpenF1's car-to-car `intervals` (a gap to the car ahead about every 4 s; lap-end gaps before 2023), finds battles (two cars within 1.0 s for 2+ laps in a row) with their start lap, end lap and outcome (pass, pit stop, gap opened, Safety Car, finish or retirement), DRS trains of 3+ cars on each lap with their leader, and a leaderboard of time spent within 1 s. Lap 1, Safety Car, VSC and red flag periods and pit stops are left out. Battle windows can also be shaded on Lap Time History.
 - **Gap to Leader & Race Position Charts**: Lap-by-lap time gap chart to race leader with pit markers (▼) and an inverted Y-axis position tracking chart.
 - **Official Classification & Championship Standings**: Complete official session classifications (with points, retirements, and pit stop counts) and season constructor standings dynamically loaded from the Ergast API.
+- **Championship Progression & Title Scenarios** ([#214](https://github.com/parekhrohan21/fastf1_pitwall/issues/214)): For drivers and constructors, as of the loaded session: who can still win the title, the points still available, what the leader needs to be sure of it, which finishes would settle it at the next event, the points and places this race or sprint changed (OpenF1 from 2023, Jolpica standings before), and a points-by-round chart checked against the official standings. Sprint points, the 2019–2024 fastest-lap point and ties on wins are all counted.
 - **Driver Headshots in Summary Banner**: The driver banner automatically fetches official F1 portrait photos as circular headshots with team-coloured ring borders.
 
 ### 📱 Application Platform & Infrastructure
@@ -197,7 +198,7 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 - **Dynamic Constructor Theming & Light/Dark Mode** ([Issue #112](https://github.com/parekhrohan21/fastf1_pitwall/issues/112), Commits `dbe8b59`, `a669c45`, `32160d7`): Automatically recolours cards, banners, and charts to match team liveries, with an instant toggle between midnight dark mode and light mode and full light-mode contrast overrides for BaseWeb selectboxes, virtualised dropdown popovers, checkboxes, toggles, and expanders.
 - **Connection Diagnostics & Anti-Bot Bypass** ([Issue #100](https://github.com/parekhrohan21/fastf1_pitwall/issues/100), [Issue #105](https://github.com/parekhrohan21/fastf1_pitwall/issues/105), Commit `abc2b87`): TLS impersonation (`curl_cffi`) and sidebar diagnostics to bypass CloudFront/Cloudflare 403 blocks. Displays the active data source in the sidebar diagnostics panel and probes both free APIs and upstream servers (`livetiming_rejects_requests`).
 - **Modular Architecture, Plain-Language Commentary & ADRs** ([Issue #82](https://github.com/parekhrohan21/fastf1_pitwall/issues/82), [Issue #164](https://github.com/parekhrohan21/fastf1_pitwall/issues/164), [Issue #172](https://github.com/parekhrohan21/fastf1_pitwall/issues/172), [Issue #177](https://github.com/parekhrohan21/fastf1_pitwall/issues/177)): Refactored into clean `src/` modules (`src/data/`, `src/charts/`, `src/ui/`), purged duplicate code from `app.py`, documented **37 Architecture Decision Records** in [DECISIONS.md](DECISIONS.md), and added a complete imported-function reference index, `@st.fragment` docstrings, and plain-language commentary across `app.py`'s 11-stage render pipeline, chart builders, and UI components.
-- **Automated Pytest Test Suite** ([Issue #83](https://github.com/parekhrohan21/fastf1_pitwall/issues/83)): Comprehensive test coverage with **290 automated pytest unit and integration tests** across 32 dedicated modules.
+- **Automated Pytest Test Suite** ([Issue #83](https://github.com/parekhrohan21/fastf1_pitwall/issues/83)): Comprehensive test coverage with **338 automated pytest unit and integration tests** across 35 dedicated modules.
 
 ---
 
@@ -205,7 +206,7 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 
 > **Note:** On first load, the dashboard automatically defaults to the most recent completed Grand Prix of the current season and selects the session winner (or fastest driver in practice) as Driver 1.
 
-> **In-app help:** Before a session is loaded, the welcome card shows six tiles summarising what Pit Wall covers (telemetry, laps & tyres, head-to-head, weather, overtakes & battles, team radio & race control). Once loaded, the Team Radio, Overtake Map and Battle & DRS Train sections each open with a collapsed **ℹ️ How to read this** guide, and their filters show a tooltip when you hover the **?** icon.
+> **In-app help:** Before a session is loaded, the welcome card shows six tiles summarising what Pit Wall covers (telemetry, laps & tyres, head-to-head, weather, overtakes, battles & title scenarios, team radio & race control). Once loaded, the Team Radio, Overtake Map, Battle & DRS Train and Championship Progression sections each have with a collapsed **ℹ️ How to read this** guide, and their filters show a tooltip when you hover the **?** icon.
 
 1. **Sidebar → Season, Grand Prix & Session**: Pick a year (2018 – present), Grand Prix event, and session type (Race, Qualifying, Sprint, FP1, FP2, or FP3).
 2. **Click ⬇️ Load Session(s)**: The first load of a session downloads it from the free OpenF1 / MultiViewer / Jolpica-F1 APIs (or F1 live timing when F1TV credentials are configured); expect roughly 10–60 seconds, since OpenF1 requests are paced at 0.36 s. Subsequent loads are instantaneous from the local disk cache.
@@ -240,8 +241,9 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 31. **Weekend Progression Tracker**: Below the Speed Trap section, click **Load weekend progression** to load every session of the loaded Grand Prix for Driver 1 and review pace evolution, mileage, practice-to-qualifying improvement and tyre usage.
 32. **📻 Team Radio**: Below the Race Control Feed, play the radio clips F1 broadcast (2023 onwards). Each dot on the timeline is a clip on the lap it was recorded; dashed lines mark where a Safety Car, VSC or red flag began. Pick drivers and a lap range, then use the numbered players (eight per page). It starts on your selected driver(s), or on everyone if they have no clips. **ℹ️ How to read this** explains the dots, the flag lines and why a clip can be one lap out.
 33. **Official Classification & Championship Standings**: Review complete official session classifications and seasonal drivers' and constructors' championship standings.
-34. **Real-Time Live Timing Mode**: Toggle live timing in the sidebar during active race weekends to record WebSocket packets and stream live timing.
-35. **Post-Race Debrief PDF Exporter**: Click **Generate PDF Report** in the sidebar to export a broadcast-quality printable PDF debrief.
+34. **🏆 Championship Progression & Title Scenarios**: At the bottom of the page. Switch between **Drivers** and **Constructors**; the cards, the contention table and what the leader needs load by themselves. Load an older race to see the title fight as it stood that day. Click **Load points by round** for the season chart, with your selected driver(s) or their teams highlighted.
+35. **Real-Time Live Timing Mode**: Toggle live timing in the sidebar during active race weekends to record WebSocket packets and stream live timing.
+36. **Post-Race Debrief PDF Exporter**: Click **Generate PDF Report** in the sidebar to export a broadcast-quality printable PDF debrief.
 
 ---
 
@@ -250,7 +252,7 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 ```
 fastf1_pitwall/
 ├── app.py                      # Main Streamlit entry point, 75+ function import index, laps-first + lazy-telemetry
-│                               # 11-stage render pipeline & 9 documented @st.fragment wrappers
+│                               # 11-stage render pipeline & 10 documented @st.fragment wrappers
 ├── src/                        # Modular source package (each folder has an __init__.py with a docstring describing it)
 │   ├── data/
 │   │   └── loader.py           # 4-tier zero-auth F1 data pipeline (OpenF1, MultiViewer, Jolpica-F1 & FastF1 ./cache),
@@ -274,13 +276,16 @@ fastf1_pitwall/
 │                               # corner geometry, micro-sector delta, standing-start launch leaderboard, team radio players,
 │                               # overtake map & tally, battle & DRS train section, teammate matrix, pit loss breakdown,
 │                               # weekend progression, dirty air, brag video, traction & export panels
-├── tests/                      # Automated Pytest suite (290 tests across 32 dedicated modules)
+├── tests/                      # Automated Pytest suite (338 tests across 35 dedicated modules)
 │   ├── conftest.py                     # Shared fixtures: mock Race / Qualifying / Practice results and laps tables
 │   ├── test_chart_fixes_204.py         # Regression tests for #204/#205-#210 (imports, chart keys, tel cache, weather fallback)
 │   ├── test_cache_and_perf.py          # Unified ./cache dir, @st.cache_resource session sharing & lazy telemetry
 │   ├── test_launch_analysis.py         # Standing-start reaction time, 0-100/200 km/h, clutch RPM drop & launch chart
 │   ├── test_free_api_fallback.py       # Zero-auth OpenF1 / MultiViewer / Jolpica-F1 session & telemetry adapters
 │   ├── test_corner_geometry.py         # Curvature radius, geometric apex vs marker, line deltas & radius map
+│   ├── test_championship.py            # Points tables, contention & ties, clinch scenarios, baseline by session, progression
+│   ├── test_openf1_session_match.py    # Race / Sprint / Qualifying resolve to the right OpenF1 session
+│   ├── test_session_compare_keys.py    # Widget keys never clash with stored session state
 │   ├── test_battles.py                 # Battle start/end & outcomes, DRS train chaining, neutral windows on synthetic gaps
 │   ├── test_overtakes.py               # Overtake pit/retirement classification, GPS matching, corner clustering & SC restarts
 │   ├── test_team_radio.py              # Clip-to-lap mapping, recording times, SC/VSC/red events, empty feeds & timeline
@@ -320,7 +325,7 @@ fastf1_pitwall/
 ├── README.md                   # User documentation, feature guide & architecture index
 ├── AGENT.md                    # AI developer guidelines, architectural decisions & review checklist
 ├── DOCS.md                     # Comprehensive technical developer manual & pipeline architecture
-└── DECISIONS.md                # 39 Architecture Decision Records (ADR-001–ADR-039): rationale, maths & rejected alternatives
+└── DECISIONS.md                # 40 Architecture Decision Records (ADR-001–ADR-040): rationale, maths & rejected alternatives
 ```
 
 ---
@@ -368,7 +373,7 @@ Before staging or committing any code, always run the pytest automated test suit
 ```bash
 python3.11 -m pytest tests/
 ```
-All **290 unit and integration tests** across 32 test modules must pass cleanly.
+All **338 unit and integration tests** across 35 test modules must pass cleanly.
 
 Then run a python syntax compilation check across all source modules:
 ```bash
@@ -424,6 +429,7 @@ git fetch -p
 | **Team Radio shows no clips, or a clip looks one lap out** | OpenF1 has radio only from 2023, and many practice and qualifying sessions have none. During a live session the feed can return HTTP 401. Lap numbers come from each clip's recording time, so a clip near the line can land one lap out ([#211](https://github.com/parekhrohan21/fastf1_pitwall/issues/211)). | Expected. Try a 2023+ race. A live session's list is re-fetched every 10 minutes and only saved to disk once the session is 6 hours old. Check the time shown under each clip if the lap matters. |
 | **Overtake Map shows no passes, or dots bunch up in a few places** | OpenF1 publishes overtakes for Races and Sprints from 2023 only, and the feed can return HTTP 401 during a live session. Passes are logged when cars cross a timing loop, so they cluster at the loops ([#212](https://github.com/parekhrohan21/fastf1_pitwall/issues/212)). Sessions from the free OpenF1 source have no GPS here, so positions are estimated from lap timing. | Expected. Try a 2023+ race. A hotspot is the corner nearest the loop that logged the pass; estimated positions are usually within about 50 m, more in wet or Safety Car laps. |
 | **Battle & DRS Train Detector looks different on old races, or shows no battles late in a race** | OpenF1 `intervals` exist from 2023; older races fall back to the gap at each lap's finish line, which sees one moment per lap ([#213](https://github.com/parekhrohan21/fastf1_pitwall/issues/213)). Lap 1, Safety Car, VSC and red flag laps and pit stops are left out, so a race that ends behind the Safety Car has no battles at the end. | Expected. The caption under the section names the data source. A battle needs at least half of a lap's samples within 1.0 s on 2 laps in a row. |
+| **Championship section says the standings service is limiting requests** | Jolpica-F1 allows a limited number of requests per minute ([#214](https://github.com/parekhrohan21/fastf1_pitwall/issues/214)). | Wait a minute and load again. Finished seasons are kept on disk, so a second try continues from what was already downloaded. |
 | **Corner Geometry rows marked ⚠ low confidence** | Car position is sampled at ~4 Hz (~20 m apart at top speed), so very fast direction changes (e.g. Jeddah T7–T8) cannot be resolved; their radius would imply more than 6.5 g. | Treat those rows as indicative only. Apex-to-marker offsets are most meaningful when compared between drivers or laps, and the lateral gap between two lines is a relative comparison only (track edges are not available). |
 | **2018–2022 Weather Correlation shows driver pace without a temperature line** | Historical 2018–2022 sessions loaded via Jolpica-F1 do not include track temperature or rainfall sensor feeds (`TrackTemp` is empty). | Expected for pre-2023 zero-auth sessions ([#210](https://github.com/parekhrohan21/fastf1_pitwall/issues/210)). `build_weather_correlation_fig` still plots driver lap-pace traces and displays an informational banner explaining why the temperature curve is omitted. |
 | **Gap to Leader, Race Position or later sections missing** | Formerly open bugs [#204](https://github.com/parekhrohan21/fastf1_pitwall/issues/204)–[#210](https://github.com/parekhrohan21/fastf1_pitwall/issues/210). | ✅ **Resolved** — Imported `_fmt_sec`, `_build_gap_data`, and `_build_position_data` in `components.py`, added unique `key=` arguments to all `st.plotly_chart` calls across Track Map / Traction / Session-Compare tabs, fixed `sess_key2 or sess_key` in `get_telemetry_cached`, and allowed `build_weather_correlation_fig` to plot pace when `TrackTemp` is absent. |
@@ -448,7 +454,6 @@ Planned layout/UX improvements and new analytical features (backed by data the a
 | **[#217](https://github.com/parekhrohan21/fastf1_pitwall/issues/217)** | `enhancement: move Track Map section near the top of the page after initial charts` | UX & Layout | Relocate `_frag_track_map()` (`render_maps_block`) from the bottom of Stage 10 up to Stage 8 right after the opening pace charts (**Lap Time History** / **Fuel-Adjusted Pace**) while preserving unique `key_suffix` chart IDs (#208) and partial-telemetry fallbacks. | Open |
 | **[#216](https://github.com/parekhrohan21/fastf1_pitwall/issues/216)** | `feat: Ghost Lap Head-to-Head Animation on the circuit map` | Telemetry & Visualisation | Two selected laps animated against each other on the circuit outline with a live gap, speed and gear readout, play/pause, 1–8× speed and a scrubber; same-circuit only, built on button press and cached. | Open |
 | **[#215](https://github.com/parekhrohan21/fastf1_pitwall/issues/215)** | `feat: Safety Car / VSC Strategy Impact Analyzer (cheap stops, restart gains)` | Strategy Analytics | Finds Safety Car, VSC and red flag windows, classifies stops made inside them against the green-flag pit loss, and shows positions before vs after each restart. | Open |
-| **[#214](https://github.com/parekhrohan21/fastf1_pitwall/issues/214)** | `feat: Championship Points Progression & Title Scenario Calculator` | Championship & Season Analytics | Points by round for drivers and constructors (Jolpica-F1), this session's points swing (OpenF1 `championship_drivers` / `championship_teams`), and who can still win the title and what the leader needs to clinch. | Open |
 
 ---
 
@@ -456,6 +461,8 @@ Planned layout/UX improvements and new analytical features (backed by data the a
 
 | Issue / PR | Title | Category | Key Capability Delivered |
 |:---:|---|---|---|
+| **[#214](https://github.com/parekhrohan21/fastf1_pitwall/issues/214)** ([`13325b9`](https://github.com/parekhrohan21/fastf1_pitwall/commit/13325b9) / [`e8f54c5`](https://github.com/parekhrohan21/fastf1_pitwall/commit/e8f54c5) / [`b4fc0ad`](https://github.com/parekhrohan21/fastf1_pitwall/commit/b4fc0ad) / [`8de531e`](https://github.com/parekhrohan21/fastf1_pitwall/commit/8de531e) / [`a030990`](https://github.com/parekhrohan21/fastf1_pitwall/commit/a030990)) | `feat: Championship Points Progression & Title Scenario Calculator` | Championship & Season Analytics | Title contention, leader's requirement, next-event scenarios, earliest clinch and points to clinch (`_champ_contention`, `_leader_requirement`, `_next_event_scenarios`, `_earliest_clinch`, `_magic_number`), the session's points swing (`_load_session_swing`) and points by round reconciled with official standings (`_build_points_progression`), in `_render_championship_section`. |
+| [`4051935`](https://github.com/parekhrohan21/fastf1_pitwall/commit/4051935) / [`2a78ee0`](https://github.com/parekhrohan21/fastf1_pitwall/commit/2a78ee0) / [`686d981`](https://github.com/parekhrohan21/fastf1_pitwall/commit/686d981) | `fix: wrong session on sprint weekends and session compare crashes` | Bugfix | Found while testing [#214](https://github.com/parekhrohan21/fastf1_pitwall/issues/214). Loading a **Race** through OpenF1 on 17 sprint weekends (2023–2026) returned the **Sprint**, and 2023 sprint-weekend Qualifying returned the Sprint Shootout; sessions are now matched by name first. Comparing two sessions no longer crashes on load, including with the same driver on both sides. |
 | **[c5f2e26](https://github.com/parekhrohan21/fastf1_pitwall/commit/c5f2e26)** / **[9fdabdb](https://github.com/parekhrohan21/fastf1_pitwall/commit/9fdabdb)** | `feat: landing tiles and in-app help for the race-story sections (#211-#213)` | UX & Documentation | Two new welcome-card tiles (overtakes & battles, team radio & race control), a collapsed **ℹ️ How to read this** guide in the Team Radio, Overtake Map and Battle & DRS Train sections, and tooltips on their filters and on Lap Time History's **Mark battles** checkbox (outcome colours included). |
 | **[#213](https://github.com/parekhrohan21/fastf1_pitwall/issues/213)** ([`215781c`](https://github.com/parekhrohan21/fastf1_pitwall/commit/215781c) / [`7ffda30`](https://github.com/parekhrohan21/fastf1_pitwall/commit/7ffda30) / [`0bb5159`](https://github.com/parekhrohan21/fastf1_pitwall/commit/0bb5159) / [`2921e3d`](https://github.com/parekhrohan21/fastf1_pitwall/commit/2921e3d) / [`6289f84`](https://github.com/parekhrohan21/fastf1_pitwall/commit/6289f84) / [`d829b68`](https://github.com/parekhrohan21/fastf1_pitwall/commit/d829b68) / [`d86c0a6`](https://github.com/parekhrohan21/fastf1_pitwall/commit/d86c0a6) / [`fbcbe12`](https://github.com/parekhrohan21/fastf1_pitwall/commit/fbcbe12) / [`d5ebbf0`](https://github.com/parekhrohan21/fastf1_pitwall/commit/d5ebbf0) / [`afa0c1d`](https://github.com/parekhrohan21/fastf1_pitwall/commit/afa0c1d) / [`ec76053`](https://github.com/parekhrohan21/fastf1_pitwall/commit/ec76053) / [`1a8352a`](https://github.com/parekhrohan21/fastf1_pitwall/commit/1a8352a)) | `feat: Battle & DRS Train Detector from car-to-car intervals` | Race Analytics · Traffic | Close laps from OpenF1 `intervals` with SC/VSC/red flag and pit samples removed (`_close_laps_from_intervals`, lap-end fallback `_close_laps_from_lap_ends`), battles with outcomes (`_detect_battles`), DRS train chaining (`_detect_trains`) and a time-within-1 s leaderboard, drawn as a chasing/defending Gantt, trains-per-lap and leaderboard charts (`_render_battles_section`) plus optional battle windows on Lap Time History (`add_battle_windows`). |
 | **[#212](https://github.com/parekhrohan21/fastf1_pitwall/issues/212)** ([`5f7e17d`](https://github.com/parekhrohan21/fastf1_pitwall/commit/5f7e17d) / [`a50d010`](https://github.com/parekhrohan21/fastf1_pitwall/commit/a50d010) / [`368200c`](https://github.com/parekhrohan21/fastf1_pitwall/commit/368200c) / [`90878c9`](https://github.com/parekhrohan21/fastf1_pitwall/commit/90878c9) / [`0786418`](https://github.com/parekhrohan21/fastf1_pitwall/commit/0786418) / [`eeabc2a`](https://github.com/parekhrohan21/fastf1_pitwall/commit/eeabc2a) / [`46edc0e`](https://github.com/parekhrohan21/fastf1_pitwall/commit/46edc0e) / [`85467b9`](https://github.com/parekhrohan21/fastf1_pitwall/commit/85467b9) / [`dd0117e`](https://github.com/parekhrohan21/fastf1_pitwall/commit/dd0117e)) | `feat: Official Overtake Map & Per-Corner Overtaking Hotspots (OpenF1 overtakes)` | Race Analytics · Overtaking | OpenF1 `overtakes` classified as on-track, pit-stop or retiring-car swaps (`_classify_overtakes`), placed by GPS or lap timing and matched to the nearest corner (`_locate_overtakes`), drawn on the circuit (`build_overtake_map_fig`) with a corner ranking, per-driver tally and lap-position cross-check (`_render_overtakes_section`). |
