@@ -9932,3 +9932,509 @@ def _load_battles(sess_k: str, _sess_obj, laps_df: pd.DataFrame) -> dict:
     trains = _detect_trains(close)
     return {"close": close, "battles": battles, "trains": trains,
             "leaderboard": _battle_leaderboard(close, battles, trains), "source": source}
+
+
+# ── Championship Points Progression & Title Scenarios (Issue #214) ────────────
+# Jolpica is the authority for standings, wins and results; OpenF1 only supplies the
+# before/after points of the loaded session. Progression is summed from paged season
+# results (about 8 requests) instead of two standings requests per round, because
+# Jolpica answers HTTP 429 after a short burst.
+CHAMP_RACE_POINTS = (25, 18, 15, 12, 10, 8, 6, 4, 2, 1)
+CHAMP_SPRINT_POINTS = (8, 7, 6, 5, 4, 3, 2, 1)
+CHAMP_SPRINT_POINTS_2021 = (3, 2, 1)      # the first sprint season paid the top three only
+CHAMP_FL_YEARS = (2019, 2024)             # seasons (inclusive) with +1 for fastest lap in the top 10
+CHAMP_NO_POINTS = len(CHAMP_RACE_POINTS) + 1   # stands for any finish outside the points
+CHAMP_SETTLED_D = 7                       # days after an event before its points go to the disk cache
+CHAMP_PAGE = 100                          # rows per Jolpica page (its maximum)
+CHAMP_PACE_S = 0.3                        # pause between paged requests
+CHAMP_TABLES = ("drivers", "constructors")
+
+
+class ChampFetchError(RuntimeError):
+    """A Jolpica request failed. Raised inside cached functions so the failure is never cached."""
+
+
+def _champ_points(year: int, kind: str, position: int) -> int:
+    """Points for finishing `position` in a "Race" or "Sprint" of that season (no fastest-lap point)."""
+    table = CHAMP_RACE_POINTS
+    if kind == "Sprint":
+        table = CHAMP_SPRINT_POINTS_2021 if year <= 2021 else CHAMP_SPRINT_POINTS
+    return table[position - 1] if 1 <= position <= len(table) else 0
+
+
+def _champ_fl_point(year: int, kind: str) -> int:
+    """1 when this event pays a fastest-lap point (Grands Prix of 2019-2024), else 0."""
+    return int(kind == "Race" and CHAMP_FL_YEARS[0] <= year <= CHAMP_FL_YEARS[1])
+
+
+def _champ_event_max(year: int, kind: str, table: str = "drivers") -> int:
+    """Most points one driver (P1) or one constructor (P1 + P2) can take from an event, fastest lap included."""
+    best = _champ_points(year, kind, 1) + _champ_fl_point(year, kind)
+    return best + (_champ_points(year, kind, 2) if table == "constructors" else 0)
+
+
+def _champ_max_left(year: int, left: list[dict], table: str = "drivers") -> int:
+    """Most points still available to one driver or constructor over the events left."""
+    return sum(_champ_event_max(year, e["kind"], table) for e in left)
+
+
+def _races_in(left: list[dict]) -> int:
+    """Grands Prix among the events left; sprint wins do not count when a points tie is broken."""
+    return sum(e["kind"] == "Race" for e in left)
+
+
+def _champ_contention(rows: list[dict], left: list[dict], year: int, table: str = "drivers") -> list[dict]:
+    """
+    Standings rows plus Gap, Max (points if they take everything left) and Status:
+    "champion", "leader", "alive", "countback" or "out".
+
+    Someone is out when another entry already has more points than their Max, or the
+    same points and more wins than they can still reach. "countback" means their only
+    way through is a points tie decided on wins, or on lower finishes if wins are level.
+    """
+    if not rows:
+        return []
+    most, races, out = _champ_max_left(year, left, table), _races_in(left), []
+    for i, d in enumerate(rows):
+        top, status = d["points"] + most, "alive"
+        for j, e in enumerate(rows):
+            if i == j or top > e["points"]:
+                continue
+            if top == e["points"] and d["wins"] + races >= e["wins"]:
+                status = "countback"
+            else:
+                status = "out"
+                break
+        out.append({**d, "gap": rows[0]["points"] - d["points"], "max": top, "status": status})
+    if out[0]["status"] != "out":
+        out[0]["status"] = "leader" if any(r["status"] != "out" for r in out[1:]) else "champion"
+    return out
+
+
+def _champ_safe(lead_pts: float, lead_wins: int, rival_pts: float, rival_wins: int) -> bool:
+    """True when the leader's total beats the rival's best total, or ties it with strictly more wins."""
+    return lead_pts > rival_pts or (lead_pts == rival_pts and lead_wins > rival_wins)
+
+
+def _leader_requirement(table: list[dict], left: list[dict], year: int) -> dict | None:
+    """
+    What the leading driver must do to be champion whatever the rivals do.
+
+    {"finish": p}: finishing p-th or better in every event left is enough.
+    {"race_wins": n, "sprint_wins": m}: that many wins, and P2 in the rest.
+    {"impossible": True}: even winning everything left is not enough on its own.
+    The worst case is a rival taking the best place the leader leaves free each time,
+    with the fastest-lap point. None when the title is decided or nothing is left.
+    """
+    if not table or table[0]["status"] != "leader" or not left:
+        return None
+    lead, rivals = table[0], [r for r in table[1:] if r["status"] != "out"]
+    races, sprints = _races_in(left), len(left) - _races_in(left)
+
+    def _secures(finish, race_wins, sprint_wins):
+        """Leader wins the given events and takes `finish` in the others; is every rival beaten?"""
+        mine, theirs = lead["points"], 0
+        for kind, total, won in (("Race", races, race_wins), ("Sprint", sprints, sprint_wins)):
+            fl = _champ_fl_point(year, kind)
+            mine += won * _champ_points(year, kind, 1) + (total - won) * _champ_points(year, kind, finish)
+            theirs += (won * (_champ_points(year, kind, 2) + fl)
+                       + (total - won) * (_champ_points(year, kind, 1) + fl))
+        return all(_champ_safe(mine, lead["wins"] + race_wins, r["points"] + theirs, r["wins"] + races - race_wins)
+                   for r in rivals)
+
+    for finish in range(len(CHAMP_RACE_POINTS), 1, -1):
+        if _secures(finish, 0, 0):
+            return {"finish": finish}
+    for race_wins in range(races + 1):
+        for sprint_wins in range(sprints + 1):
+            if _secures(2, race_wins, sprint_wins):
+                if race_wins == races and sprint_wins == sprints:
+                    return {"finish": 1}
+                return {"race_wins": race_wins, "sprint_wins": sprint_wins}
+    return {"impossible": True}
+
+
+def _next_event_scenarios(table: list[dict], left: list[dict], year: int) -> list[dict]:
+    """
+    Ways the leading driver can be champion straight after the next event.
+
+    One row per leader finish that can do it: {"finish": p, "rivals": {id: q}}, where
+    q is the best finish each rival may have (1 = any finish, CHAMP_NO_POINTS = must
+    score nothing). A rival in the points is assumed to take the fastest-lap point.
+    """
+    if not table or table[0]["status"] != "leader" or not left:
+        return []
+    lead, rivals = table[0], [r for r in table[1:] if r["status"] != "out"]
+    kind, rest = left[0]["kind"], left[1:]
+    is_race, fl = kind == "Race", _champ_fl_point(year, kind)
+    rest_max, rest_races = _champ_max_left(year, rest), _races_in(rest)
+    out = []
+    for a in range(1, CHAMP_NO_POINTS + 1):
+        if a > 1 and a < CHAMP_NO_POINTS and not _champ_points(year, kind, a):
+            continue   # sprint places outside the points are all the CHAMP_NO_POINTS row
+        mine, my_wins = lead["points"] + _champ_points(year, kind, a), lead["wins"] + (is_race and a == 1)
+        limits = {}
+        for r in rivals:
+            for b in range(1, CHAMP_NO_POINTS + 1):
+                pts = _champ_points(year, kind, b)
+                if b < CHAMP_NO_POINTS and (b == a or not pts):
+                    continue
+                best = r["points"] + pts + (fl if pts else 0) + rest_max
+                if _champ_safe(mine, my_wins, best, r["wins"] + (is_race and b == 1) + rest_races):
+                    # With the leader on P1 the rival cannot do better than P2, so P2 means "any"
+                    limits[r["id"]] = 1 if b == 1 or (a == 1 and b == 2) else b
+                    break
+        if len(limits) == len(rivals):
+            out.append({"finish": a, "rivals": limits})
+    return out
+
+
+def _earliest_clinch(table: list[dict], left: list[dict], year: int, kind: str = "drivers") -> dict | None:
+    """First event after which the leader could be champion: they take the maximum, the rivals score nothing."""
+    if not table or table[0]["status"] != "leader":
+        return None
+    lead, rivals = table[0], [r for r in table[1:] if r["status"] != "out"]
+    for k in range(1, len(left) + 1):
+        done, rest = left[:k], left[k:]
+        mine = lead["points"] + _champ_max_left(year, done, kind)
+        if all(_champ_safe(mine, lead["wins"] + _races_in(done), r["points"] + _champ_max_left(year, rest, kind),
+                           r["wins"] + _races_in(rest)) for r in rivals):
+            return left[k - 1]
+    return None
+
+
+def _magic_number(table: list[dict], left: list[dict], year: int, kind: str = "drivers") -> dict | None:
+    """
+    {"points", "rival"}: the title is safe once the points the leader scores plus the
+    points the closest rival drops from their maximum reach this number.
+    """
+    rivals = [r for r in table[1:] if r["status"] != "out"] if table else []
+    if not rivals or table[0]["status"] != "leader":
+        return None
+    rival = max(rivals, key=lambda r: r["max"])
+    need = rival["max"] - table[0]["points"]
+    # Level on points is already enough if the rival cannot reach the leader's wins
+    tie_ok = table[0]["wins"] > rival["wins"] + _races_in(left)
+    return {"points": need if tie_ok and need > 0 else need + 1, "rival": rival}
+
+
+def _events_left(sched: pd.DataFrame, round_no: int, done: tuple = ()) -> list[dict]:
+    """
+    Scoring events from `round_no` on, in order, without the kinds of that round in
+    `done`: [{"round", "event", "kind"}]. A weekend's sprint comes before its race.
+    """
+    out = []
+    for _, ev in sched.sort_values("RoundNumber").iterrows():
+        rnd = int(ev["RoundNumber"])
+        if rnd < round_no or rnd < 1:
+            continue
+        for kind in (("Sprint", "Race") if _is_sprint_weekend(ev) else ("Race",)):
+            if rnd > round_no or kind not in done:
+                out.append({"round": rnd, "event": str(ev["EventName"]), "kind": kind})
+    return out
+
+
+def _is_sprint_weekend(ev) -> bool:
+    """True when a schedule row has a points-paying sprint."""
+    names = [str(ev.get(f"Session{i}", "")) for i in range(1, 6)]
+    return "Sprint" in names or "sprint" in str(ev.get("EventFormat", "")).lower()
+
+
+def _sprint_already_run(ev, session_name: str) -> bool:
+    """True when the weekend's sprint comes before `session_name` on the schedule (the order changed in 2024)."""
+    names = [str(ev.get(f"Session{i}", "")) for i in range(1, 6)]
+    if "Sprint" not in names:
+        return False
+    canon = _SESSION_CODE_TO_CANONICAL.get(session_name, session_name)
+    return canon in names and names.index("Sprint") < names.index(canon)
+
+
+def _champ_settled(ev) -> bool:
+    """True once an event is CHAMP_SETTLED_D days old, so its points can be kept on disk."""
+    date = _utc_naive(ev.get("EventDate"))
+    return bool(pd.notna(date) and pd.Timestamp.now(tz="UTC").tz_localize(None) - date > pd.Timedelta(days=CHAMP_SETTLED_D))
+
+
+def _champ_json(path: str, settled: bool) -> dict:
+    """`MRData` of a Jolpica path; raises ChampFetchError when the request fails."""
+    data = _free_api_get_json(f"{_JOLPICA_BASE}/{path}", use_cache=settled)
+    if not isinstance(data, dict) or "MRData" not in data:
+        raise ChampFetchError(path)
+    return data["MRData"]
+
+
+@st.cache_data(show_spinner=False, ttl=600)
+def _fetch_champ_table(year: int, round_no: int, table: str, settled: bool) -> list[dict]:
+    """
+    Official "drivers" or "constructors" standings after a round as plain rows
+    (id, label = driver code / team name, name, team, points, wins); [] while unpublished.
+    """
+    ep, key = ("driverStandings", "DriverStandings") if table == "drivers" else ("constructorStandings", "ConstructorStandings")
+    lists = _champ_json(f"{year}/{round_no}/{ep}.json?limit={CHAMP_PAGE}", settled).get("StandingsTable", {}).get("StandingsLists", [])
+    return [_standings_row(item, table) for item in (lists[0].get(key, []) if lists else [])]
+
+
+def _fetch_champ_standings(year: int, round_no: int, settled: bool) -> dict:
+    """Both tables after a round: {"drivers": [...], "constructors": [...]}."""
+    return {t: _fetch_champ_table(year, round_no, t, settled) for t in CHAMP_TABLES}
+
+
+def _standings_row(item: dict, table: str) -> dict:
+    """One Jolpica standings or result item as a row (the identity fields come from _champ_identity)."""
+    return {**_champ_identity(item, table), "points": float(item.get("points", 0)), "wins": int(item.get("wins", 0))}
+
+
+def _champ_identity(item: dict, table: str) -> dict:
+    """id / label / name / team of the driver or constructor in a Jolpica item."""
+    if table == "constructors":
+        c = item.get("Constructor", {})
+        return {"id": c.get("constructorId", ""), "label": c.get("name", ""), "name": c.get("name", ""), "team": c.get("name", "")}
+    d, teams = item.get("Driver", {}), item.get("Constructors") or [item.get("Constructor", {})]
+    family = d.get("familyName", "")
+    return {"id": d.get("driverId", ""), "label": d.get("code") or family[:3].upper(),
+            "name": f"{d.get('givenName', '')} {family}".strip(), "team": (teams[-1] or {}).get("name", "")}
+
+
+@st.cache_data(show_spinner=False, ttl=600)
+def _fetch_champ_results(year: int, round_no: int, kind: str, settled: bool) -> list[dict]:
+    """Jolpica result items of one race or sprint; [] when it has not been published."""
+    ep, key = ("sprint", "SprintResults") if kind == "Sprint" else ("results", "Results")
+    races = _champ_json(f"{year}/{round_no}/{ep}.json?limit=100", settled).get("RaceTable", {}).get("Races", [])
+    return races[0].get(key, []) if races else []
+
+
+def _add_results(tables: dict, results: list[dict]) -> dict:
+    """Standings tables with a sprint's points added and re-sorted (points, then wins, then previous order)."""
+    out = {}
+    for table in CHAMP_TABLES:
+        rows = {r["id"]: dict(r) for r in tables[table]}
+        for item in results:
+            who = _champ_identity(item, table)
+            row = rows.setdefault(who["id"], {**who, "points": 0.0, "wins": 0})
+            row["points"] += float(item.get("points", 0))
+        out[table] = sorted(rows.values(), key=lambda r: (-r["points"], -r["wins"]))   # stable: keeps the old order on ties
+    return out
+
+
+def _load_championship_state(year: int, round_no: int, session_name: str, before: bool = False) -> dict | None:
+    """
+    Championship as it stood once the loaded session was over, or with `before=True`
+    as it stood going into it.
+
+    Returns {"drivers", "constructors", "left", "label", "pending", "full_round", "done"}:
+    `left` lists the scoring events still to come, `pending` is True when the session's
+    own points are not published yet (that event then still counts as to come),
+    `full_round` is the last round whose race is included and `done` the kinds of the
+    loaded round that are. None for testing or an unknown round; raises ChampFetchError
+    when Jolpica cannot be reached.
+    """
+    sched = load_schedule(year)
+    match = sched[sched["RoundNumber"] == round_no] if sched is not None and not sched.empty and round_no else None
+    if match is None or match.empty:
+        return None
+    ev = match.iloc[0]
+    kind = _SESSION_CODE_TO_CANONICAL.get(session_name, session_name)
+    name, sprint_weekend, pending = str(ev["EventName"]), _is_sprint_weekend(ev), False
+
+    if kind == "Race" and not before:
+        tables = _fetch_champ_standings(year, round_no, _champ_settled(ev))
+        # Straight after a sprint the round's standings may hold the sprint only, so
+        # for a recent sprint weekend the race result itself must be published too
+        published = bool(tables["drivers"]) and (
+            not sprint_weekend or _champ_settled(ev) or bool(_fetch_champ_results(year, round_no, "Race", False)))
+        if published:
+            return {**tables, "left": _events_left(sched, round_no + 1), "label": f"after the {name} (round {round_no})",
+                    "pending": False, "full_round": round_no, "done": ("Sprint", "Race")}
+        pending = True
+
+    # Anything else starts from the previous round and adds this weekend's sprint if it has been run
+    if round_no > 1:
+        prev = sched[sched["RoundNumber"] == round_no - 1]
+        tables = _fetch_champ_standings(year, round_no - 1, bool(len(prev)) and _champ_settled(prev.iloc[0]))
+        if not tables["drivers"]:
+            return None
+    else:
+        tables = {t: [] for t in CHAMP_TABLES}
+    done = ()
+    if sprint_weekend and ((kind == "Sprint" and not before) or kind == "Race" or _sprint_already_run(ev, kind)):
+        results = _fetch_champ_results(year, round_no, "Sprint", _champ_settled(ev))
+        if results:
+            tables, done = _add_results(tables, results), ("Sprint",)
+        elif kind == "Sprint":
+            pending = True
+    label = f"after the {name} sprint (round {round_no})" if done else f"going into the {name} (round {round_no})"
+    return {**tables, "left": _events_left(sched, round_no, done), "label": label, "pending": pending,
+            "full_round": round_no - 1, "done": done}
+
+
+# ── Championship: this session's swing ──
+def _swing_rows(before: list[dict], after: list[dict]) -> list[dict]:
+    """Before/after rows from two Jolpica tables, in the order of the table after the session."""
+    start = {r["id"]: (i, r) for i, r in enumerate(before, 1)}
+    out = []
+    for pos, r in enumerate(after, 1):
+        was_pos, was = start.get(r["id"], (None, {"points": 0.0}))
+        out.append({"label": r["label"], "name": r["name"], "team": r["team"], "start": was["points"], "current": r["points"],
+                    "gained": r["points"] - was["points"], "pos_start": was_pos, "pos_current": pos})
+    return out
+
+
+def _openf1_swing(feed: list[dict], names: dict | None) -> list[dict]:
+    """
+    OpenF1 championship_drivers / championship_teams records as swing rows.
+    `names` maps driver number -> (code, name, team); None for the teams feed.
+    """
+    out = []
+    for rec in feed:
+        if rec.get("points_current") is None:
+            continue
+        if names is None:
+            team = str(rec.get("team_name") or "")
+            label, name = team, team
+        else:
+            num = str(rec.get("driver_number"))
+            if names and num not in names:
+                continue   # listed in the championship but not in this session (e.g. a dropped driver)
+            label, name, team = names.get(num, (num, num, ""))
+        start, pos = float(rec.get("points_start") or 0), rec.get("position_current")
+        out.append({"label": label, "name": name, "team": team, "start": start, "current": float(rec["points_current"]),
+                    "gained": float(rec["points_current"]) - start, "pos_start": rec.get("position_start"),
+                    "pos_current": pos})
+    return sorted(out, key=lambda r: (r["pos_current"] is None, r["pos_current"] or 0, -r["current"]))
+
+
+@st.cache_data(show_spinner=False, ttl=600)
+def _load_session_swing(sess_k: str, _sess_obj, year: int, round_no: int, session_name: str) -> dict | None:
+    """
+    Points and positions before and after the loaded race or sprint:
+    {"drivers", "constructors", "source"}. OpenF1 first (2023 on), Jolpica standings
+    otherwise; None for sessions that pay no points or when neither has the result.
+    """
+    if _SESSION_CODE_TO_CANONICAL.get(session_name, session_name) not in ("Race", "Sprint"):
+        return None
+    if year >= 2023:
+        names = {}
+        res = getattr(_sess_obj, "results", None)
+        if res is not None and not res.empty:
+            for _, r in res.iterrows():
+                names[str(r.get("DriverNumber"))] = (str(r.get("Abbreviation", "")), str(r.get("FullName", "") or r.get("Abbreviation", "")),
+                                                     str(r.get("TeamName", "")))
+        drivers = _openf1_swing(_fetch_openf1_feed("championship_drivers", sess_k, _sess_obj), names)
+        teams = _openf1_swing(_fetch_openf1_feed("championship_teams", sess_k, _sess_obj), None)
+        # All-zero gains mean the feed was not updated after the session
+        if drivers and teams and any(r["gained"] for r in drivers):
+            return {"drivers": drivers, "constructors": teams, "source": "OpenF1"}
+    after = _load_championship_state(year, round_no, session_name)
+    if after is None or after["pending"]:
+        return None
+    before = _load_championship_state(year, round_no, session_name, before=True)
+    if before is None:
+        return None
+    return {t: _swing_rows(before[t], after[t]) for t in CHAMP_TABLES} | {"source": "Jolpica"}
+
+
+# ── Championship: points by round ──
+@st.cache_data(show_spinner=False, ttl=3600)
+def _fetch_season_points(year: int, settled: bool) -> pd.DataFrame:
+    """Every race and sprint score of a season, one row per driver and event, from paged Jolpica results."""
+    rows = []
+    for kind, ep, key in (("Race", "results", "Results"), ("Sprint", "sprint", "SprintResults")):
+        offset, total = 0, 1
+        while offset < total:
+            if offset or kind == "Sprint":
+                time.sleep(CHAMP_PACE_S)
+            data = _champ_json(f"{year}/{ep}.json?limit={CHAMP_PAGE}&offset={offset}", settled)
+            total = int(data.get("total", 0))
+            for race in data.get("RaceTable", {}).get("Races", []):
+                for item in race.get(key, []):
+                    d, c = _champ_identity(item, "drivers"), _champ_identity(item, "constructors")
+                    rows.append({"Round": int(race["round"]), "Event": race.get("raceName", ""), "Kind": kind,
+                                 "drivers": d["id"], "DriverLabel": d["label"], "constructors": c["id"],
+                                 "TeamLabel": c["label"], "Points": float(item.get("points", 0))})
+            offset += CHAMP_PAGE
+    return pd.DataFrame(rows, columns=["Round", "Event", "Kind", "drivers", "DriverLabel", "constructors", "TeamLabel", "Points"])
+
+
+def _cumulative_points(scores: pd.DataFrame, table: str, full_round: int, partial_kinds: tuple = ()) -> pd.DataFrame:
+    """
+    Running points total, rounds as rows and driver / constructor ids as columns, up to
+    `full_round`, plus the next round's `partial_kinds` (a sprint whose race is still to come).
+    """
+    keep = scores[(scores["Round"] <= full_round)
+                  | ((scores["Round"] == full_round + 1) & scores["Kind"].isin(partial_kinds))]
+    if keep.empty:
+        return pd.DataFrame()
+    return keep.pivot_table(index="Round", columns=table, values="Points", aggfunc="sum", fill_value=0.0).cumsum()
+
+
+def _apply_adjustments(cum: pd.DataFrame, full_round: int, official) -> tuple[pd.DataFrame, list[dict]]:
+    """
+    Correct running totals for points added or deducted outside the results, such as
+    Racing Point's 15-point penalty in 2020.
+
+    `official(round)` returns {id: points} (or {}). Only the last full round is checked
+    first; if it disagrees, the rounds are bisected until each change is pinned to the
+    round where it took effect. Returns (totals, [{"id", "round", "points"}]).
+    """
+    if cum.empty or full_round not in cum.index:
+        return cum, []
+    seen = {}
+
+    def _offsets(rnd):
+        if rnd not in seen:
+            off = official(rnd)
+            seen[rnd] = {i: round(off[i] - cum.at[rnd, i], 2) for i in cum.columns if i in off} if off else None
+        return seen[rnd]
+
+    found = []
+
+    def _walk(lo, at_lo, hi):
+        at_hi = _offsets(hi)
+        if at_hi is None or at_hi == at_lo:
+            return
+        if hi - lo <= 1:
+            for who, val in at_hi.items():
+                step = val - at_lo.get(who, 0.0)
+                if step:
+                    found.append({"id": who, "round": hi, "points": float(step)})
+            return
+        mid = (lo + hi) // 2
+        at_mid = _offsets(mid)
+        if at_mid is None:
+            return
+        _walk(lo, at_lo, mid)
+        _walk(mid, at_mid, hi)
+
+    first = int(cum.index.min())
+    _walk(first - 1, {i: 0.0 for i in cum.columns}, full_round)
+    out = cum.copy()
+    for f in found:
+        out.loc[out.index >= f["round"], f["id"]] += f["points"]
+    return out, found
+
+
+@st.cache_data(show_spinner=False, ttl=3600)
+def _build_points_progression(year: int, full_round: int, partial_kinds: tuple = ()) -> dict | None:
+    """
+    Cumulative points by round for both tables, matched to the official standings:
+    {"drivers": {"points": DataFrame, "labels": {id: label}, "teams": {id: team}, "adjustments": [...]},
+    "constructors": {...}, "events": {round: name}}. None when no round has been scored.
+    """
+    sched = load_schedule(year)
+    dates = {int(e["RoundNumber"]): e for _, e in sched.iterrows()}
+    scores = _fetch_season_points(year, _champ_settled(dates[max(dates)]))
+    out = {"events": dict(zip(scores["Round"], scores["Event"]))}
+    for table, label in (("drivers", "DriverLabel"), ("constructors", "TeamLabel")):
+        cum = _cumulative_points(scores, table, full_round, partial_kinds)
+        if cum.empty:
+            return None
+
+        def _official(rnd, _table=table):
+            time.sleep(CHAMP_PACE_S)
+            rows = _fetch_champ_table(year, rnd, _table, rnd in dates and _champ_settled(dates[rnd]))
+            return {r["id"]: r["points"] for r in rows}
+
+        cum, adjustments = _apply_adjustments(cum, full_round, _official)
+        last = scores.drop_duplicates(table, keep="last").set_index(table)
+        out[table] = {"points": cum, "labels": last[label].to_dict(), "teams": last["TeamLabel"].to_dict(), "adjustments": adjustments}
+    return out
