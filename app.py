@@ -342,7 +342,9 @@ with st.sidebar:
     if compare_sessions:
         st.markdown("<hr style='margin:12px 0 8px; border-style: dashed; opacity:0.5;'>", unsafe_allow_html=True)
         st.markdown("<div style='font-size:11px; font-weight:700; text-transform:uppercase; margin-bottom:8px; opacity:0.8;'>Session 2 Selection</div>", unsafe_allow_html=True)
-        year2 = st.selectbox("Season 2", _years, index=0, key="year2")
+        # The "_select" keys keep these widgets apart from the loaded session2 / year2 in
+        # session state: Streamlit raises if code writes to a widget's own key (#214)
+        year2 = st.selectbox("Season 2", _years, index=0, key="year2_select")
         with st.spinner("Loading calendar 2…"):
             try:
                 schedule2 = load_schedule(year2)
@@ -372,7 +374,7 @@ with st.sidebar:
         else:
             _def_sess_idx2 = secondary_sessions.index("Race") if "Race" in secondary_sessions else len(secondary_sessions) - 1
 
-        session_label2 = st.selectbox("Session 2", secondary_sessions, index=_def_sess_idx2, key="session2")
+        session_label2 = st.selectbox("Session 2", secondary_sessions, index=_def_sess_idx2, key="session2_select")
         session_type2 = _session_code_map.get(session_label2, session_label2)
 
     st.markdown("<hr style='margin:16px 0'>", unsafe_allow_html=True)
@@ -1354,8 +1356,11 @@ except Exception:
 # Consistency Index (0-100%), Lap Time Std Dev, Clean Air Pace, Traffic Deficit,
 # Violin/Boxplot stint distributions, and a stint breakdown table.
 st.markdown("<div class='section-title'>Driver Consistency & Stint Pace Distribution</div>", unsafe_allow_html=True)
-_hl_drivers = [driver1] + ([driver2] if compare and driver2 else [])
-_hl_colours = [colour1] + ([colour2] if compare and driver2 else [])
+# Session compare can have the same driver on both sides; list them once, or the
+# sections below draw that driver twice with the same widget keys (#214)
+_hl_two = compare and driver2 and driver2 != driver1
+_hl_drivers = [driver1] + ([driver2] if _hl_two else [])
+_hl_colours = [colour1] + ([colour2] if _hl_two else [])
 _render_consistency_section(_all_laps1, _hl_drivers, _hl_colours, _fmt_driver1)
 
 # ── Track Temperature & Weather Impact Correlation ─────────────────────────
