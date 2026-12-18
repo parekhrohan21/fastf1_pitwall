@@ -1750,6 +1750,7 @@ def _frag_brag_video():
         driver2 if compare and sess2 is None else None, colour2, _fmt_driver2
     )
 
+
 _frag_brag_video()  # draw the section now; later clicks inside it rerun only this function
 
 # ── Weekend Multi-Session Progression Tracker (Issue #156) ─────────────────
@@ -1969,6 +1970,9 @@ else:
                              [colour1] + ([colour2] if compare and driver2 else []), _fmt_driver1)
     if _pos_fig:
         _export_figs["Position History"] = _pos_fig
+        # The position chart is the last figure that gets added to the PDF export, so
+        # the PDF export button is drawn after it.
+        
 
 # ── Track Map ─────────────────────────────────────────────────────────────────
 # CHANGE (#203): Isolate Track Map tabs, corner selectors & race replay inside
