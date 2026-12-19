@@ -9696,9 +9696,12 @@ def _neutral_periods(rc_df: pd.DataFrame | None, laps_df: pd.DataFrame, t0) -> l
     for i, (t, m, f) in enumerate(msgs):
         later = msgs[i + 1:]
         if m.startswith(("VSC", "VIRTUAL SAFETY CAR")) and "DEPLOYED" in m:
-            end = next((x[0] for x in later if "ENDING" in x[1] and x[1].startswith(("VSC", "VIRTUAL"))), None)
-            out.append({"kind": "VSC", "start": t,
-                        "end": end + pd.Timedelta(seconds=BATTLE_VSC_END_S) if end is not None else pd.Timestamp.max})
+            nxt = next((x for x in later if ("ENDING" in x[1] and x[1].startswith(("VSC", "VIRTUAL")))
+                        or x[1].startswith(("SAFETY CAR DEPLOYED", "RED FLAG")) or x[2] == "RED"), None)
+            # A VSC turned into a Safety Car or red flag ends when that is called
+            end = (pd.Timestamp.max if nxt is None else nxt[0] + pd.Timedelta(seconds=BATTLE_VSC_END_S)
+                   if "ENDING" in nxt[1] else nxt[0])
+            out.append({"kind": "VSC", "start": t, "end": end})
         elif m.startswith("SAFETY CAR DEPLOYED"):
             end = next((r for r in restarts if r > t), None)
             out.append({"kind": "SC", "start": t, "end": end if end is not None else pd.Timestamp.max})
