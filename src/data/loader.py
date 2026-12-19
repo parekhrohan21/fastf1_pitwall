@@ -9369,14 +9369,19 @@ def _sc_restarts(rc_df: pd.DataFrame | None, laps_df: pd.DataFrame, t0) -> list[
     if rc_df is None or rc_df.empty or not {"Time", "Message"} <= set(rc_df.columns):
         return []
     rc_utc = _clock_to_utc(rc_df["Time"], t0)
-    calls = sorted(t for t, m in zip(rc_utc, rc_df["Message"].astype(str).str.upper())
-                   if pd.notna(t) and "SAFETY CAR IN THIS LAP" in m and "VIRTUAL" not in m)
+    msgs = list(zip(rc_utc, rc_df["Message"].astype(str).str.upper()))
+    calls = sorted(t for t, m in msgs if pd.notna(t) and "SAFETY CAR IN THIS LAP" in m and "VIRTUAL" not in m)
+    # CHANGE (#215): a call is cancelled when the Safety Car is deployed again before
+    # the next lap starts (2026 British GP, lap 51), so it is not a restart
+    deploys = [t for t, m in msgs if pd.notna(t) and m.startswith("SAFETY CAR DEPLOYED")]
     if not calls or "LapStartDate" not in laps_df.columns:
         return []
     starts = pd.to_datetime(laps_df["LapStartDate"], utc=True, errors="coerce").dt.tz_localize(None).dropna().sort_values()
     restarts = []
     for c in calls:
         later = starts[starts > c]
+        if not later.empty and any(c < d <= later.iloc[0] for d in deploys):
+            continue
         if not later.empty and (not restarts or later.iloc[0] != restarts[-1]):
             restarts.append(later.iloc[0])
     return restarts
