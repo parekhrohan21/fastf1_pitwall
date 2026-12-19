@@ -5218,7 +5218,7 @@ def _render_sc_impact_section(sess_k: str, sess, laps_df: pd.DataFrame, session_
         moved = f"P{r.Before} → " + (f"P{int(end)}" if end is not None and pd.notna(end) else "out")
         bar = (f"<span style='display:inline-block; width:4px; height:12px; background:{colours.get(r.Driver, '#888')}; "
                "margin-right:6px; vertical-align:middle;'></span>")
-        name = fmt_func(codes[r.Driver]) if fmt_func and r.Driver in codes else r.Driver
+        name = f"<b>{r.Driver}</b>" if r.Driver in codes else r.Driver
         cells = [moved, f"{bar}{name}", f"lap {int(r.PitLap)}" if r.Pitted else "—",
                  _sc_fmt(r.LossS, "{:.1f} s"), _sc_fmt(r.SavedS, "{:+.1f} s"), _sc_places(r.GainPits), _sc_places(r.GainTrack),
                  _sc_fmt(r.GapStartS, "{:.2f} s"), _sc_fmt(r.GapEndS, "{:.2f} s"), _sc_fmt(r.RestartLapS, "{:.3f} s")]
@@ -5234,7 +5234,8 @@ def _render_sc_impact_section(sess_k: str, sess, laps_df: pd.DataFrame, session_
             "are counted as **From Pits**; places changed on the first racing lap are **On Track**.\n"
             "- A stop counts when the car entered the pit lane while the period was out. **Time Lost** is its in-lap "
             f"plus out-lap minus the laps other cars began within {SCI_REF_WINDOW_S:.0f} s of them without pitting, so "
-            "a slow lap behind the Safety Car is compared with other slow laps. **Saved** is the green-flag stop cost "
+            "a slow lap behind the Safety Car is compared with other slow laps; below zero, the stop cost less than "
+            "staying out did. **Saved** is the green-flag stop cost "
             "(the median of the same measure over stops with both laps green) minus this one.\n"
             f"- A VSC counts until {BATTLE_VSC_END_S:.0f} s after the \"VSC ending\" call. A Safety Car ends at the "
             "leader's next lap start after \"Safety Car in this lap\". Under a red flag tyres can be changed for free, "
