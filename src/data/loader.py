@@ -9376,7 +9376,13 @@ def _sc_restarts(rc_df: pd.DataFrame | None, laps_df: pd.DataFrame, t0) -> list[
     deploys = [t for t, m in msgs if pd.notna(t) and m.startswith("SAFETY CAR DEPLOYED")]
     if not calls or "LapStartDate" not in laps_df.columns:
         return []
-    starts = pd.to_datetime(laps_df["LapStartDate"], utc=True, errors="coerce").dt.tz_localize(None).dropna().sort_values()
+    # The restart is the leader's next lap start: the earliest start of each lap
+    # number. Any car's next start would often be a car at the back of the queue
+    # crossing the line seconds after the call (#215)
+    starts = pd.to_datetime(laps_df["LapStartDate"], utc=True, errors="coerce").dt.tz_localize(None)
+    if "LapNumber" in laps_df.columns:
+        starts = starts.groupby(pd.to_numeric(laps_df["LapNumber"], errors="coerce")).min()
+    starts = starts.dropna().sort_values()
     restarts = []
     for c in calls:
         later = starts[starts > c]
@@ -9670,8 +9676,15 @@ BATTLE_VSC_END_S = 15.0     # a VSC ending still neutralises racing this long af
 BATTLE_FIRST_LAP = 2        # lap 1 is skipped: the standing start bunches the whole field
 
 
-def _neutral_windows(rc_df: pd.DataFrame | None, laps_df: pd.DataFrame, t0) -> list[tuple]:
-    """UTC spans with no real racing: Safety Car (deployed to restart), VSC and red flag."""
+def _neutral_periods(rc_df: pd.DataFrame | None, laps_df: pd.DataFrame, t0) -> list[dict]:
+    """
+    Safety Car, VSC and red flag periods as {"kind": "SC" | "VSC" | "RED", "start", "end"}
+    (UTC, in call order). `end` is pd.Timestamp.max when racing never resumed.
+
+    SC: deployed until the restart (first lap start after "SAFETY CAR IN THIS LAP").
+    VSC: deployed until "VSC ENDING" + BATTLE_VSC_END_S. Red flag: until the first lap
+    start after the pit exit reopens.
+    """
     if rc_df is None or rc_df.empty or not {"Time", "Message"} <= set(rc_df.columns):
         return []
     times = _clock_to_utc(rc_df["Time"], t0)
@@ -9684,10 +9697,11 @@ def _neutral_windows(rc_df: pd.DataFrame | None, laps_df: pd.DataFrame, t0) -> l
         later = msgs[i + 1:]
         if m.startswith(("VSC", "VIRTUAL SAFETY CAR")) and "DEPLOYED" in m:
             end = next((x[0] for x in later if "ENDING" in x[1] and x[1].startswith(("VSC", "VIRTUAL"))), None)
-            out.append((t, end + pd.Timedelta(seconds=BATTLE_VSC_END_S) if end is not None else pd.Timestamp.max))
+            out.append({"kind": "VSC", "start": t,
+                        "end": end + pd.Timedelta(seconds=BATTLE_VSC_END_S) if end is not None else pd.Timestamp.max})
         elif m.startswith("SAFETY CAR DEPLOYED"):
             end = next((r for r in restarts if r > t), None)
-            out.append((t, end if end is not None else pd.Timestamp.max))
+            out.append({"kind": "SC", "start": t, "end": end if end is not None else pd.Timestamp.max})
         elif f == "RED" or m.startswith("RED FLAG"):
             # racing resumes at the first lap start after the pit exit reopens
             reopen = next((x[0] for x in later if "PIT EXIT OPEN" in x[1] or "RESUME" in x[1]), None)
@@ -9696,8 +9710,13 @@ def _neutral_windows(rc_df: pd.DataFrame | None, laps_df: pd.DataFrame, t0) -> l
                 starts = pd.to_datetime(laps_df["LapStartDate"], utc=True, errors="coerce").dt.tz_localize(None)
                 after = starts[starts > reopen]
                 end = after.min() if not after.empty else None
-            out.append((t, end if end is not None else pd.Timestamp.max))
+            out.append({"kind": "RED", "start": t, "end": end if end is not None else pd.Timestamp.max})
     return out
+
+
+def _neutral_windows(rc_df: pd.DataFrame | None, laps_df: pd.DataFrame, t0) -> list[tuple]:
+    """UTC spans with no real racing: Safety Car (deployed to restart), VSC and red flag."""
+    return [(p["start"], p["end"]) for p in _neutral_periods(rc_df, laps_df, t0)]
 
 
 def _in_spans(times: np.ndarray, spans: list[tuple]) -> np.ndarray:
@@ -10453,3 +10472,222 @@ def _build_points_progression(year: int, full_round: int, partial_kinds: tuple =
         last = scores.drop_duplicates(table, keep="last").set_index(table)
         out[table] = {"points": cum, "labels": last[label].to_dict(), "teams": last["TeamLabel"].to_dict(), "adjustments": adjustments}
     return out
+
+
+# ── Safety Car / VSC Strategy Impact (Issue #215) ─────────────────────────────
+# Who gained and who lost from each neutralisation. Periods come from
+# _neutral_periods (race control); overlapping ones (a VSC turned into a Safety Car)
+# are merged. For each period:
+#   - Laps: "before" = the last lap completed before the call; "restart" = the last
+#     neutralised lap (the order at the restart line); "after" = the first racing
+#     lap. Positions are each car's order at the end of those laps.
+#   - Gain from the pits = before - restart (cars cannot overtake under SC / VSC, so
+#     order changes there come from pit stops); gain on track = restart - after.
+#   - A stop is "under" the period when pit entry (PitInTime) falls inside it. Its
+#     time lost is in-lap + out-lap minus, for each, the median of the laps other
+#     cars began within a minute of it without pitting, so a lap behind the Safety
+#     Car is compared with other laps behind it.
+#     The green-flag pit loss is the median of the same measure over stops with
+#     both laps fully green; saved = green loss - this stop's loss.
+SCI_KINDS = {"SC": "Safety Car", "VSC": "Virtual Safety Car", "RED": "Red flag"}
+SCI_RANK = {"VSC": 0, "SC": 1, "RED": 2}       # a merged period takes the most severe kind
+SCI_MIN_REF_CARS = 2                          # clean laps needed for a reference time
+SCI_REF_WINDOW_S = 60.0                       # ... started within this many seconds of the lap
+
+
+def _merge_periods(periods: list[dict]) -> list[dict]:
+    """Merge overlapping periods; the merged one keeps the earliest start, latest end and most severe kind."""
+    out = []
+    for p in sorted(periods, key=lambda p: p["start"]):
+        if out and p["start"] <= out[-1]["end"]:
+            last = out[-1]
+            last["end"] = max(last["end"], p["end"])
+            last["kinds"] = last["kinds"] + [p["kind"]] if p["kind"] not in last["kinds"] else last["kinds"]
+            if SCI_RANK[p["kind"]] > SCI_RANK[last["kind"]]:
+                last["kind"] = p["kind"]
+        else:
+            out.append({**p, "kinds": [p["kind"]]})
+    return out
+
+
+def _lap_starts(laps_df: pd.DataFrame, t0) -> pd.Series:
+    """Lap number -> UTC start of that lap by the first car to begin it (the leader); sorted."""
+    if laps_df is None or laps_df.empty or "LapNumber" not in laps_df.columns:
+        return pd.Series(dtype="datetime64[ns]")
+    start = pd.Series(pd.NaT, index=laps_df.index, dtype="datetime64[ns]")
+    if "LapStartDate" in laps_df.columns:
+        start = pd.to_datetime(laps_df["LapStartDate"], utc=True, errors="coerce").dt.tz_localize(None).astype("datetime64[ns]")
+    t0 = _utc_naive(t0) if t0 is not None else pd.NaT
+    if pd.notna(t0) and "LapStartTime" in laps_df.columns:
+        start = start.fillna(t0 + pd.to_timedelta(laps_df["LapStartTime"], errors="coerce"))
+    d = pd.DataFrame({"lap": pd.to_numeric(laps_df["LapNumber"], errors="coerce"), "start": start}).dropna()
+    return d.groupby(d["lap"].astype(int))["start"].min().sort_index()
+
+
+def _lap_at(starts: pd.Series, t) -> int | None:
+    """The lap being run at UTC `t` (the last lap that started at or before it); None before lap 1."""
+    began = starts[starts <= t]
+    return int(began.index[-1]) if not began.empty else None
+
+
+def _period_laps(period: dict, starts: pd.Series, last_lap: int) -> dict:
+    """Lap numbers of a period: start, restart (first racing lap, None if it never resumed), before, pre and after."""
+    start_lap = _lap_at(starts, period["start"]) or 1
+    restart = None
+    if period["end"] != pd.Timestamp.max:
+        # SC restarts are a lap start; a VSC ends mid-lap, so racing resumes on that lap
+        restart = _lap_at(starts, period["end"] + pd.Timedelta(seconds=1))
+        if restart is not None and restart > last_lap:
+            restart = None
+    pre = max(restart - 1, start_lap) if restart else last_lap
+    after = pre + 1 if restart and pre + 1 <= last_lap else None
+    return {"start_lap": start_lap, "restart_lap": restart, "before_lap": max(start_lap - 1, 1), "pre_lap": pre,
+            "after_lap": after}
+
+
+def _lap_table(laps_df: pd.DataFrame, t0) -> pd.DataFrame:
+    """Driver, lap, start (UTC), s (lap time) and pit (in- or out-lap) for every lap with a start time."""
+    d = laps_df.dropna(subset=["LapNumber"])
+    start = pd.Series(pd.NaT, index=d.index, dtype="datetime64[ns]")
+    if "LapStartDate" in d.columns:
+        start = pd.to_datetime(d["LapStartDate"], utc=True, errors="coerce").dt.tz_localize(None).astype("datetime64[ns]")
+    t0 = _utc_naive(t0) if t0 is not None else pd.NaT
+    if pd.notna(t0) and "LapStartTime" in d.columns:
+        start = start.fillna(t0 + pd.to_timedelta(d["LapStartTime"], errors="coerce"))
+    pit = (d["PitInTime"].notna() | d["PitOutTime"].notna()) if {"PitInTime", "PitOutTime"} <= set(d.columns) \
+        else pd.Series(False, index=d.index)
+    return pd.DataFrame({"Driver": d["Driver"].astype(str).values, "lap": d["LapNumber"].astype(int).values,
+                         "start": start.values, "s": pd.to_timedelta(d["LapTime"], errors="coerce").dt.total_seconds().values,
+                         "pit": pit.values})
+
+
+def _ref_lap_time(laps: pd.DataFrame, driver: str, lap: int) -> float | None:
+    """
+    Median time of the laps other cars started within SCI_REF_WINDOW_S of this one,
+    without a pit stop. Matching by time rather than lap number compares a lapped car
+    with the cars around it on track, and a lap behind the Safety Car with other
+    laps behind it.
+    """
+    own = laps[(laps["Driver"] == driver) & (laps["lap"] == lap)]
+    if own.empty or pd.isna(own["start"].iloc[0]):
+        return None
+    near = laps[(laps["Driver"] != driver) & ~laps["pit"] & laps["s"].notna()
+                & ((laps["start"] - own["start"].iloc[0]).abs() <= pd.Timedelta(seconds=SCI_REF_WINDOW_S))]
+    return float(near["s"].median()) if len(near) >= SCI_MIN_REF_CARS else None
+
+
+def _stop_loss(laps: pd.DataFrame, driver: str, in_lap: int) -> float | None:
+    """Seconds a stop cost: in-lap + out-lap minus the reference time of each."""
+    total = 0.0
+    for n in (in_lap, in_lap + 1):
+        own = laps[(laps["Driver"] == driver) & (laps["lap"] == n)]["s"]
+        ref = _ref_lap_time(laps, driver, n)
+        if own.empty or pd.isna(own.iloc[0]) or ref is None:
+            return None
+        total += float(own.iloc[0]) - ref
+    return round(total, 2)
+
+
+def _pit_entries(laps_df: pd.DataFrame, t0) -> pd.DataFrame:
+    """Every pit entry: Driver, Lap (the in-lap) and utc."""
+    if "PitInTime" not in laps_df.columns:
+        return pd.DataFrame(columns=["Driver", "Lap", "utc"])
+    p = laps_df[laps_df["PitInTime"].notna()].dropna(subset=["LapNumber"])
+    return pd.DataFrame({"Driver": p["Driver"].astype(str).values, "Lap": p["LapNumber"].astype(int).values,
+                         "utc": _clock_to_utc(p["PitInTime"], t0).values})
+
+
+def _green_pit_loss(entries: pd.DataFrame, laps: pd.DataFrame, spans: list[tuple]) -> float | None:
+    """Median time lost by stops whose in- and out-lap were both green (lap 1 left out)."""
+    def _green(drv, n):
+        row = laps[(laps["Driver"] == drv) & (laps["lap"].isin((n, n + 1)))].sort_values("lap")
+        if len(row) < 2 or row["start"].isna().any():
+            return False
+        a, b = row["start"].iloc[0], row["start"].iloc[1] + pd.Timedelta(seconds=float(row["s"].iloc[1] or 0) if pd.notna(row["s"].iloc[1]) else 0)
+        return not any(s0 <= b and a <= s1 for s0, s1 in spans)
+    losses = [_stop_loss(laps, e.Driver, e.Lap) for e in entries.itertuples(index=False)
+              if e.Lap >= 2 and _green(e.Driver, e.Lap)]
+    losses = [v for v in losses if v is not None]
+    return round(float(np.median(losses)), 2) if losses else None
+
+
+def _build_sc_impact(laps_df: pd.DataFrame, rc_df: pd.DataFrame | None, t0) -> dict:
+    """
+    {"periods": [...], "green_loss": s or None}. Each period: kind, kinds, label,
+    start / end (UTC), the lap numbers of _period_laps, duration_s, stops, saved_s
+    (median over its stops) and table, one row per car running before it.
+    """
+    empty = {"periods": [], "green_loss": None}
+    if laps_df is None or laps_df.empty or not {"Driver", "LapNumber", "Position"} <= set(laps_df.columns):
+        return empty
+    starts = _lap_starts(laps_df, t0)
+    periods = _merge_periods(_neutral_periods(rc_df, laps_df, t0))
+    if starts.empty or not periods:
+        return empty
+    last_lap = int(starts.index.max())
+    lap_info = [_period_laps(p, starts, last_lap) for p in periods]
+
+    d = laps_df.dropna(subset=["LapNumber", "Position"])
+    pos = {(str(r.Driver), int(r.LapNumber)): int(r.Position) for r in d.itertuples(index=False)}
+    end_time = ({(str(r.Driver), int(r.LapNumber)): r.Time for r in d.itertuples(index=False)}
+                if "Time" in d.columns else {})
+    by_pos = {(lap, p): drv for (drv, lap), p in pos.items()}
+    lap_s = {(str(r.Driver), int(r.LapNumber)): r for r in d.itertuples(index=False)}
+    laps = _lap_table(laps_df, t0)
+    entries = _pit_entries(laps_df, t0)
+    green = _green_pit_loss(entries, laps, [(p["start"], min(p["end"], pd.Timestamp("2262-01-01"))) for p in periods])
+
+    def _gap(drv, lap):
+        """Seconds behind the car one place ahead at the end of `lap`."""
+        p = pos.get((drv, lap))
+        ahead = by_pos.get((lap, p - 1)) if p else None
+        a, b = end_time.get((drv, lap)), end_time.get((ahead, lap))
+        if ahead is None or a is None or b is None or pd.isna(a) or pd.isna(b):
+            return None
+        return round(float(pd.Timedelta(a - b).total_seconds()), 2)
+
+    out = []
+    for p, li in zip(periods, lap_info):
+        hi = p["end"] if p["end"] != pd.Timestamp.max else pd.Timestamp("2262-01-01")
+        under = entries[(entries["utc"] >= p["start"]) & (entries["utc"] <= hi)].sort_values("utc")
+        first_stop = under.drop_duplicates("Driver")
+        stops = dict(zip(first_stop["Driver"], first_stop["Lap"]))
+        rows = []
+        for drv in sorted({k[0] for k in pos if k[1] == li["before_lap"]}, key=lambda x: pos[(x, li["before_lap"])]):
+            before, at_restart = pos[(drv, li["before_lap"])], pos.get((drv, li["pre_lap"]))
+            after = pos.get((drv, li["after_lap"])) if li["after_lap"] else None
+            loss = _stop_loss(laps, drv, stops[drv]) if drv in stops and p["kind"] != "RED" else None
+            row = lap_s.get((drv, li["after_lap"])) if li["after_lap"] else None
+            lt = pd.to_timedelta(getattr(row, "LapTime", None), errors="coerce") if row is not None else pd.NaT
+            rows.append({
+                "Driver": drv, "Before": before, "Restart": at_restart, "After": after,
+                "GainPits": before - at_restart if at_restart else None,
+                "GainTrack": at_restart - after if at_restart and after else None,
+                "Gain": before - (after or at_restart) if (after or at_restart) else None,
+                "Pitted": drv in stops, "PitLap": stops.get(drv), "LossS": loss,
+                "SavedS": round(green - loss, 2) if green is not None and loss is not None else None,
+                "GapStartS": _gap(drv, li["pre_lap"]) if li["after_lap"] else None,
+                "GapEndS": _gap(drv, li["after_lap"]) if li["after_lap"] else None,
+                "RestartLapS": round(lt.total_seconds(), 3) if pd.notna(lt) else None,
+                "SpeedST": float(getattr(row, "SpeedST")) if row is not None and pd.notna(getattr(row, "SpeedST", np.nan)) else None,
+                "Status": "Retired" if at_restart is None or (li["after_lap"] and after is None) else "Running",
+            })
+        table = pd.DataFrame(rows)
+        saved = table["SavedS"].dropna() if not table.empty else pd.Series(dtype=float)
+        lab = " → ".join(SCI_KINDS[k] for k in p["kinds"])
+        laps_txt = f"lap {li['start_lap']}" + (f"–{li['pre_lap']}" if li["pre_lap"] > li["start_lap"] else "")
+        out.append({**p, **li, "label": f"{lab}, {laps_txt}",
+                    "duration_s": round((p["end"] - p["start"]).total_seconds(), 1) if p["end"] != pd.Timestamp.max else None,
+                    "stops": len(stops), "saved_s": round(float(saved.median()), 2) if not saved.empty else None,
+                    "table": table})
+    return {"periods": out, "green_loss": green}
+
+
+@st.cache_data(show_spinner=False, ttl=3600)
+def _load_sc_impact(sess_k: str, _sess_obj, laps_df: pd.DataFrame) -> dict:
+    """_build_sc_impact for a loaded session, from its race control messages and session start."""
+    try:
+        return _build_sc_impact(laps_df, _session_rc_df(_sess_obj), _session_t0_utc(_sess_obj))
+    except Exception as exc:
+        logging.debug(f"SC impact failed for {sess_k}: {exc}")
+        return {"periods": [], "green_loss": None}
