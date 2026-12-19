@@ -43,7 +43,8 @@ from src.data.loader import (
     _load_battles, BATTLE_CLOSE_GAP_S, BATTLE_MIN_LAPS, BATTLE_TRAIN_MIN,
     CHAMP_NO_POINTS, ChampFetchError, _build_points_progression, _champ_contention, _champ_fl_point,
     _champ_max_left, _champ_points, _earliest_clinch, _leader_requirement, _load_championship_state,
-    _load_session_swing, _magic_number, _next_event_scenarios
+    _load_session_swing, _magic_number, _next_event_scenarios,
+    BATTLE_VSC_END_S, SCI_KINDS, SCI_REF_WINDOW_S, _load_sc_impact
 )
 from src.charts.plotly import (
     _lap_history_fig, _fuel_pace_fig, _stint_fig, _gap_chart_fig,
@@ -57,7 +58,8 @@ from src.charts.plotly import (
     build_driving_style_dna_fig, build_corner_geometry_fig, build_microsector_streamgraph_fig,
     build_launch_analysis_fig, build_team_radio_fig,
     build_overtake_map_fig, build_overtake_hotspots_fig,
-    build_battle_gantt_fig, build_drs_train_fig, build_close_time_fig, build_points_progression_fig
+    build_battle_gantt_fig, build_drs_train_fig, build_close_time_fig, build_points_progression_fig,
+    build_sc_slope_fig
 )
 # CHANGE (#203): Defer importing src.charts.video (Pillow / imageio) until _render_brag_video_section runs.
 
@@ -5124,4 +5126,118 @@ def _render_championship_section(
             "- The scenarios start from the moment the loaded session ended, so loading an older race shows the title fight "
             "as it stood that day. Practice and qualifying use the standings going into the race.\n"
             "- Ties that would depend on second places are treated as still open."
+        )
+
+
+# ── Safety Car / VSC Strategy Impact (Issue #215) ─────────────────────────────
+def _sc_fmt(v, fmt: str = "{:+.1f}", none: str = "—") -> str:
+    """Format a number for the impact table, or `none` when missing."""
+    return none if v is None or pd.isna(v) else fmt.format(v)
+
+
+def _sc_places(v) -> str:
+    """Places gained (green ▲) or lost (red ▼), "—" for none or missing."""
+    if v is None or pd.isna(v) or v == 0:
+        return "—"
+    return f"<span style='color:#22a565;'>▲ {int(v)}</span>" if v > 0 else f"<span style='color:#e0483e;'>▼ {int(-v)}</span>"
+
+
+def _render_sc_impact_section(sess_k: str, sess, laps_df: pd.DataFrame, session_type: str = "",
+                              highlight_drivers: list[str] | None = None, fmt_func=None) -> None:
+    """
+    Render, for one Safety Car / VSC / red flag period at a time: summary cards, the
+    positions slope chart and a per-car table of stops, time saved and restart gains.
+    """
+    # CHANGE (#215): Race / Sprint only; built from race control, lap positions and
+    # pit entries already loaded, so it needs no extra request
+    if str(session_type).upper() not in {"R", "S", "RACE", "SPRINT"} or laps_df is None or laps_df.empty:
+        return
+    st.markdown("<div class='section-title'>🚨 Safety Car & VSC Strategy Impact</div>", unsafe_allow_html=True)
+    data = _load_sc_impact(sess_k, sess, laps_df)
+    periods, green = data["periods"], data["green_loss"]
+    if not periods:
+        st.info("ℹ️ No Safety Car, Virtual Safety Car or red flag in this session (or no race control messages).")
+        return
+    hl = [str(d) for d in (highlight_drivers or [])]
+    codes = {}
+    for d in hl:
+        try:
+            codes[str(sess.get_driver(d).get("Abbreviation", d))] = d
+        except Exception:
+            codes[d] = d
+
+    labels = [p["label"] for p in periods]
+    choice = st.radio("Period", labels, horizontal=True, key=f"sci_period_{sess_k}",
+                      help="Each Safety Car, Virtual Safety Car or red flag in the session, in order.") if len(labels) > 1 else labels[0]
+    p = periods[labels.index(choice)]
+    t = p["table"]
+    running = t[t["Status"] == "Running"]
+    pitted = t[t["Pitted"]]
+    accent = "#FF8C00" if p["kind"] == "SC" else "#FFD700" if p["kind"] == "VSC" else "#DC0000"
+
+    # ── Cards ──
+    gains = running.dropna(subset=["Gain"])
+    best = gains.sort_values("Gain", ascending=False).iloc[0] if not gains.empty else None
+    worst = gains.sort_values("Gain").iloc[0] if not gains.empty else None
+    dur = f"{p['duration_s'] / 60:.1f} min" if p["duration_s"] else "until the flag"
+    cards = [
+        (SCI_KINDS[p["kind"]], f"Lap {p['start_lap']}" + (f"–{p['pre_lap']}" if p["pre_lap"] > p["start_lap"] else ""), dur,
+         "Laps under it and how long it lasted, from the deployment call to the restart."),
+        ("Stops Under It", f"{p['stops']} of {len(t)}", "cars pitted while it was out",
+         "Cars whose pit entry fell inside the period."),
+        ("Saved vs Green Stop", _sc_fmt(p["saved_s"], "{:+.1f} s", "—"),
+         f"green-flag stop costs {green:.1f} s" if green is not None else "no green-flag stop to compare",
+         "Median over the stops under it: green-flag pit loss minus the time this stop cost."),
+        ("Biggest Gain / Loss",
+         f"{best['Driver']} {_sc_fmt(best['Gain'], '{:+.0f}')}" if best is not None and best["Gain"] > 0 else "—",
+         f"{worst['Driver']} {_sc_fmt(worst['Gain'], '{:+.0f}')} places" if worst is not None and worst["Gain"] < 0 else "no places lost",
+         "Places from before the call to one lap after the restart (or the finish)."),
+    ]
+    for col, (title, value, sub, tip) in zip(st.columns(4), cards):
+        col.markdown(
+            f"<div class='metric-card' title=\"{tip}\" style='--accent:{accent}; margin-bottom:14px;'>"
+            f"<div class='metric-label'>{title}</div>"
+            f"<div class='metric-value' style='font-size: clamp(15px, 1.7vw, 21px);'>{value}</div>"
+            f"<div style='font-size:11px; opacity:0.7; margin-top:2px;'>{sub}</div></div>", unsafe_allow_html=True)
+    if not p["after_lap"]:
+        st.caption("The race finished behind it, so there was no restart; the last column is the final lap.")
+
+    # ── Slope chart ──
+    colours = {r.Driver: driver_colour(sess, r.Driver) for r in t.itertuples(index=False)}
+    fig = build_sc_slope_fig(p, colours, list(codes))
+    if fig is not None:
+        st.plotly_chart(fig, width="stretch", key=f"sci_slope_{sess_k}_{labels.index(choice)}", config={"displayModeBar": False})
+
+    # ── Per-car table ──
+    heads = ["Before → After", "Driver", "Stop", "Time Lost", "Saved", "From Pits", "On Track",
+             "Gap at Restart", "Gap After 1 Lap", "Restart Lap"]
+    body = []
+    for r in t.itertuples(index=False):
+        accent_r = colours.get(r.Driver, "") if r.Driver in codes else ""
+        end = r.After if pd.notna(r.After) and r.After is not None else r.Restart
+        moved = f"P{r.Before} → " + (f"P{int(end)}" if end is not None and pd.notna(end) else "out")
+        bar = (f"<span style='display:inline-block; width:4px; height:12px; background:{colours.get(r.Driver, '#888')}; "
+               "margin-right:6px; vertical-align:middle;'></span>")
+        name = fmt_func(codes[r.Driver]) if fmt_func and r.Driver in codes else r.Driver
+        cells = [moved, f"{bar}{name}", f"lap {int(r.PitLap)}" if r.Pitted else "—",
+                 _sc_fmt(r.LossS, "{:.1f} s"), _sc_fmt(r.SavedS, "{:+.1f} s"), _sc_places(r.GainPits), _sc_places(r.GainTrack),
+                 _sc_fmt(r.GapStartS, "{:.2f} s"), _sc_fmt(r.GapEndS, "{:.2f} s"), _sc_fmt(r.RestartLapS, "{:.3f} s")]
+        body.append((cells, accent_r, 0.55 if r.Status == "Retired" else 1.0))
+    st.markdown(_champ_table_html(heads, body), unsafe_allow_html=True)
+
+    with st.expander("ℹ️ How to read this"):
+        st.markdown(
+            "- **Before** is each car's position at the end of the last lap completed before the call; **Restart** at "
+            "the end of the last neutralised lap (the order at the restart line); **After** at the end of the first "
+            "racing lap.\n"
+            "- Cars cannot overtake behind a Safety Car or under a VSC, so places changed between Before and Restart "
+            "are counted as **From Pits**; places changed on the first racing lap are **On Track**.\n"
+            "- A stop counts when the car entered the pit lane while the period was out. **Time Lost** is its in-lap "
+            f"plus out-lap minus the laps other cars began within {SCI_REF_WINDOW_S:.0f} s of them without pitting, so "
+            "a slow lap behind the Safety Car is compared with other slow laps. **Saved** is the green-flag stop cost "
+            "(the median of the same measure over stops with both laps green) minus this one.\n"
+            f"- A VSC counts until {BATTLE_VSC_END_S:.0f} s after the \"VSC ending\" call. A Safety Car ends at the "
+            "leader's next lap start after \"Safety Car in this lap\". Under a red flag tyres can be changed for free, "
+            "so no time lost is given.\n"
+            "- **Gap at Restart / After 1 Lap** are seconds behind the car one place ahead at the line."
         )
