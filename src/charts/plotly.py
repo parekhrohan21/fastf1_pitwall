@@ -3918,3 +3918,52 @@ def build_points_progression_fig(points: pd.DataFrame | None, labels: dict, even
     fig.update_layout(height=440, margin=dict(l=50, r=95, t=15, b=45), hovermode="closest",
                       paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
     return fig
+
+
+# ── Safety Car / VSC strategy impact (Issue #215) ─────────────────────────────
+def build_sc_slope_fig(period: dict | None, colours: dict, highlight: list[str] | None = None) -> go.Figure | None:
+    """
+    Positions before a neutralisation, at the restart line and one lap after, one
+    line per car (P1 at the top). Cars that pitted under it are solid with a ◆ at the
+    restart; the rest are dotted. `colours` maps driver -> team colour; `highlight`
+    drivers are drawn thicker. Without a restart (race finished behind it) the last
+    column is the final lap.
+    """
+    table = period.get("table") if period else None
+    if table is None or table.empty:
+        return None
+    cols = [("Before", f"Before<br>end of lap {period['before_lap']}"),
+            ("Restart", f"Restart line<br>end of lap {period['pre_lap']}" if period.get("after_lap")
+             else f"Finish<br>lap {period['pre_lap']}")]
+    if period.get("after_lap"):
+        cols.append(("After", f"One lap after<br>end of lap {period['after_lap']}"))
+    xs = [label for _, label in cols]
+    highlight = set(highlight or [])
+    fig = go.Figure()
+    for r in table.sort_values("Pitted").itertuples(index=False):
+        ys = [getattr(r, c) for c, _ in cols]
+        if all(pd.isna(v) for v in ys[1:]):
+            continue
+        hl, colour = r.Driver in highlight, colours.get(r.Driver, "#8a8f98")
+        stop = f"pitted lap {int(r.PitLap)}" + (f", {r.SavedS:+.1f} s vs a green stop" if pd.notna(r.SavedS) else "") \
+            if r.Pitted else "stayed out"
+        fig.add_trace(go.Scatter(
+            x=xs, y=ys, mode="lines+markers", showlegend=False, name=r.Driver,
+            line=dict(color=colour, width=3.5 if hl else 2 if r.Pitted else 1.2, dash="solid" if r.Pitted else "dot"),
+            marker=dict(size=[7, 11 if r.Pitted else 6] + [7] * (len(xs) - 2),
+                        symbol=["circle", "diamond" if r.Pitted else "circle"] + ["circle"] * (len(xs) - 2), color=colour),
+            opacity=1.0 if hl or r.Pitted or not highlight else 0.55,
+            hovertemplate=f"<b>{r.Driver}</b> · %{{x}}: P%{{y}}<br>{stop}<extra></extra>",
+        ))
+        for x, y, side in ((xs[0], ys[0], "right"), (xs[-1], ys[-1], "left")):
+            if pd.notna(y):
+                fig.add_annotation(x=x, y=y, text=f"<b>{r.Driver}</b>" if hl else r.Driver, showarrow=False,
+                                   xanchor=side, xshift=-12 if side == "right" else 12,
+                                   font=dict(size=11 if hl else 10, color=colour if hl or r.Pitted else _OVERTAKE_TEXT))
+    n = int(table[["Before", "Restart"]].max().max())
+    fig.update_yaxes(autorange=False, range=[n + 0.7, 0.3], dtick=1, title_text="Position",
+                     gridcolor="rgba(128,128,128,0.12)", zeroline=False)
+    fig.update_xaxes(showgrid=False)
+    fig.update_layout(height=max(380, 26 * n + 90), margin=dict(l=60, r=60, t=10, b=50), hovermode="closest",
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    return fig
