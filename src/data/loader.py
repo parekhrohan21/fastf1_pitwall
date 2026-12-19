@@ -4391,8 +4391,11 @@ def _build_race_control_messages(sess_k: str, _sess_obj) -> pd.DataFrame | None:
         if df.empty:
             return None
 
-        # Normalise column names
+        # Normalise column names. FastF1 and the free-API sessions call the lap
+        # column "Lap"; the feed and the flag bands read "LapNumber" (#215)
         df.columns = [c.strip() for c in df.columns]
+        if "LapNumber" not in df.columns and "Lap" in df.columns:
+            df = df.rename(columns={"Lap": "LapNumber"})
 
         # Keep relevant columns that are commonly present
         keep_cols = [c for c in ["Time", "LapNumber", "Category", "Message", "Flag", "Scope", "Sector", "RacingNumber", "Status"]
@@ -4405,12 +4408,17 @@ def _build_race_control_messages(sess_k: str, _sess_obj) -> pd.DataFrame | None:
 
         # Classify flag type for colouring/filtering
         def _classify(row) -> str:
-            msg = str(row.get("Message", "")).upper()
+            msg = str(row.get("Message", "")).upper().strip()
             flag = str(row.get("Flag", "")).upper()
+            # CHANGE (#215): VSC first, as "VIRTUAL SAFETY CAR DEPLOYED" also contains
+            # "SAFETY CAR DEPLOYED"; race control also writes it "VSC DEPLOYED". The
+            # end calls count as CLEAR, so the flag bands on lap charts stop there.
+            if msg.startswith("VSC") or "VIRTUAL SAFETY CAR" in msg or flag == "VSC":
+                return "CLEAR" if "ENDING" in msg else "VIRTUAL SAFETY CAR"
+            if "SAFETY CAR IN THIS LAP" in msg:
+                return "CLEAR"
             if "SAFETY CAR DEPLOYED" in msg or flag == "SC":
                 return "SAFETY CAR"
-            if "VIRTUAL SAFETY CAR" in msg or flag == "VSC":
-                return "VIRTUAL SAFETY CAR"
             if "RED FLAG" in msg or flag == "RED":
                 return "RED FLAG"
             if "YELLOW" in msg or flag == "YELLOW":
