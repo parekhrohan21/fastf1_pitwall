@@ -32,11 +32,11 @@ mechanisms keep reruns fast (#203):
 - ``@st.cache_data(ttl=3600)`` builders in ``loader.py`` are keyed on ``sess_key``
   (``"{year}_{gp}_{session}"``) plus plain ``pd.DataFrame`` lap snapshots, so each
   section's statistics are computed once per session.
-- ``@st.fragment`` wraps ten interactive heavy sections (``_frag_brag_video``,
+- ``@st.fragment`` wraps eleven interactive heavy sections (``_frag_brag_video``,
   ``_frag_weekend_progression``, ``_frag_teammate_battle``, ``_frag_grid_heatmap``,
   ``_frag_race_control``, ``_frag_team_radio``, ``_frag_overtakes``, ``_frag_battles``, ``_frag_track_map``,
-  ``_frag_championship``) so widget
-  clicks inside them rerun only that fragment instead of all 33 sections.
+  ``_frag_championship``, ``_frag_sc_impact``) so widget
+  clicks inside them rerun only that fragment instead of all 34 sections.
 
 Render flow
 -----------
@@ -71,6 +71,7 @@ Render flow
                             progression fragment (#156), ideal lap (#205), teammate
                             battle fragment (#152), grid heatmap fragment (#85),
                             gap to leader (#206), race control fragment (#118),
+                            Safety Car & VSC strategy impact fragment (#215),
                             team radio fragment (#211),
                             race position (#207), track map fragment, and
                             championship standings & official classification, and
@@ -233,6 +234,7 @@ from src.ui.components import (
     _render_position_section,          # renders inverted-Y Race Position chart (P1 at top) across all laps (#207)
     _render_overtakes_section,         # renders official OpenF1 overtake map, corner hotspots, per-driver tally & cross-check (#212)
     _render_battles_section,           # renders battle Gantt, DRS trains per lap & time-within-1s leaderboard (#213)
+    _render_sc_impact_section,         # renders SC / VSC / red flag cards, positions slope chart & stop-savings table (#215)
     _render_championship_section,      # renders title contention, clinch scenarios, session points swing & points by round (#214)
     _render_team_radio_section,        # renders Team Radio timeline by lap, SC/VSC/red flag lines & audio players (#211)
     render_maps_block,                 # renders 5-tab Track Map suite (Speed/Dominance, Inputs, Replay, Corner, Traction)
@@ -625,7 +627,7 @@ if sess is None:
         "<div style='background:var(--secondary-background-color); border:1px solid rgba(128,128,128,0.2); border-radius:10px; padding:14px 16px;'>"
         "<div style='font-size:18px;'>👥</div><div style='font-size:13px; opacity:0.7; margin-top:4px;'>Head-to-head comparison<br>Overlapping or separate</div></div>"
         "<div style='background:var(--secondary-background-color); border:1px solid rgba(128,128,128,0.2); border-radius:10px; padding:14px 16px;'>"
-        "<div style='font-size:18px;'>🌤</div><div style='font-size:13px; opacity:0.7; margin-top:4px;'>Weather conditions<br>Track status per lap</div></div>"
+        "<div style='font-size:18px;'>🌤</div><div style='font-size:13px; opacity:0.7; margin-top:4px;'>Weather &amp; track status<br>Safety Car &amp; VSC impact</div></div>"
         "<div style='background:var(--secondary-background-color); border:1px solid rgba(128,128,128,0.2); border-radius:10px; padding:14px 16px;'>"
         "<div style='font-size:18px;'>🏁</div><div style='font-size:13px; opacity:0.7; margin-top:4px;'>Overtakes &amp; battles<br>Title scenarios</div></div>"
         "<div style='background:var(--secondary-background-color); border:1px solid rgba(128,128,128,0.2); border-radius:10px; padding:14px 16px;'>"
@@ -1921,6 +1923,29 @@ def _frag_race_control():
 _frag_race_control()
 
 
+# ── Safety Car & VSC Strategy Impact (Issue #215) ──────────────────────────────
+# Who won and lost from each neutralisation: stops made under it and the time they
+# saved against a green-flag stop, and positions before, at the restart and one lap
+# after. Race / Sprint only. A fragment, so picking a period does not rerun the page.
+@st.fragment
+def _frag_sc_impact():
+    """Fragment wrapper for _render_sc_impact_section (#215); same gating and tabs as _frag_battles."""
+    _types = [_da_session_type] + ([str(getattr(sess2, "name", ""))] if sess2 is not None else [])
+    if not any(t.upper() in {"RACE", "SPRINT", "R", "S"} for t in _types):
+        return
+    if sess2 is not None:
+        # Session compare: one tab per session; the prefixes keep widget keys unique
+        tab_s1, tab_s2 = st.tabs([f"Session 1 ({year1})", f"Session 2 ({year2})"])
+        with tab_s1:
+            _render_sc_impact_section(f"s1_{sess_key}", sess, _all_laps1, _types[0], [driver1], _fmt_driver1)
+        with tab_s2:
+            _render_sc_impact_section(f"s2_{sess_key2}", sess2, _all_laps2, _types[1], [driver2], _fmt_driver2)
+    else:
+        _render_sc_impact_section(sess_key, sess, _all_laps1, _da_session_type, _hl_drivers, _fmt_driver1)
+
+_frag_sc_impact()
+
+
 # ── Team Radio ────────────────────────────────────────────────────────────────
 # Broadcast radio clips on a lap axis, with a player for each (#211). A fragment,
 # so changing a filter does not rerun the rest of the page.
@@ -1976,7 +2001,7 @@ else:
 
 # ── Track Map ─────────────────────────────────────────────────────────────────
 # CHANGE (#203): Isolate Track Map tabs, corner selectors & race replay inside
-# @st.fragment so map interactions never rerun the full 33-section page.
+# @st.fragment so map interactions never rerun the full 34-section page.
 @st.fragment
 def _frag_track_map():
     """Fragment wrapper for render_maps_block (#4, #6, #78, #80, #136, #155, #203).
