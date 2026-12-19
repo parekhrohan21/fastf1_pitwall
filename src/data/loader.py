@@ -4425,7 +4425,7 @@ def _build_race_control_messages(sess_k: str, _sess_obj) -> pd.DataFrame | None:
                 return "YELLOW FLAG"
             if "CLEAR" in msg or flag == "CLEAR" or "RESUME" in msg:
                 return "CLEAR"
-            if "INVESTIGATION" in msg or "NOTED" in msg or "PENALTY" in msg:
+            if "INVESTIGAT" in msg or "NOTED" in msg or "PENALTY" in msg:
                 return "INVESTIGATION"
             return "INFO"
 
