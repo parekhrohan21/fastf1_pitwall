@@ -70,6 +70,7 @@ sequence; the mapping is given in each record where one exists.
 | [038](#adr-038--official-overtakes-filtered-to-on-track-passes-and-placed-by-corner) | Official overtakes filtered to on-track passes and placed by corner | #212 |
 | [039](#adr-039--battles-and-drs-trains-from-interval-samples-on-green-flag-laps) | Battles and DRS trains from interval samples on green-flag laps | #213 |
 | [040](#adr-040--title-scenarios-from-official-standings-progression-from-season-results) | Title scenarios from official standings, progression from season results | #214 |
+| [041](#adr-041--safety-car-impact-measured-against-cars-on-the-same-part-of-the-track) | Safety Car impact measured against cars on the same part of the track | #215 |
 
 ---
 
@@ -786,3 +787,25 @@ plus out-lap sector deltas $S_1, S_2, S_3$ against clean sector baselines. A sta
 - *Summing results without a check*: wrong for 2020 constructors.
 
 **Consequences & guardrails.** Totals match the official drivers' and constructors' standings for 2018, 2020 and 2025 (late season or final round) and 2026 round 9. Before Abu Dhabi 2025 the section gives Norris P3 or better. The worst case treats each rival separately, so it is safe but can ask for slightly more than is needed. `tests/test_championship.py` (42 tests).
+
+## ADR-041 — Safety Car impact measured against cars on the same part of the track
+
+**Issue / PR:** #215 · `AGENT.md` Decision #59 · notes above `SCI_KINDS` in `src/data/loader.py`
+
+**Context.** The section asks how much a stop under a Safety Car, VSC or red flag saved, and who gained places through it. Three things got in the way. Race control from the free APIs names its lap column `Lap`, not `LapNumber`, so flag bands and message laps were missing, and VSC messages were counted as full Safety Cars. A "Safety Car in this lap" call can be followed by a new deployment before the next lap starts, so there is no restart. And time lost cannot be judged against the same lap number: behind the Safety Car the leader and a lapped car on the same lap number are minutes apart, and some laps have too few clean cars.
+
+**Decision.**
+1. *Periods*: `_neutral_periods` returns each Safety Car (deployed → the leader's next lap start after "in this lap", unless a new deployment cancels it), VSC (deployed → "ending" + `BATTLE_VSC_END_S`, or the moment a Safety Car or red flag takes over) and red flag (→ the first lap start after the pit exit opens). Overlapping periods are merged and take the most severe kind, so a VSC upgraded to a Safety Car is one period. A period that never ended runs to the flag.
+2. *Laps*: the leader's lap starts give the lap the period began, the restart lap, the order before (the lap before the period) and one lap after the restart.
+3. *Stops under a period*: a car's pit entry falls inside it.
+4. *Time lost*: in-lap plus out-lap, each minus the median time of clean laps by other cars that started within `SCI_REF_WINDOW_S` (60 s) of it, with at least `SCI_MIN_REF_CARS` (2) cars. The green-flag pit loss is the median of the same figure over stops with both laps outside every period, lap 1 left out. Saved = green loss − loss. Red flag stops get no figure: the cars change tyres in the pit lane anyway.
+5. *Positions*: order before, at the restart and one lap after. Places gained between the first two count as through the pits; the rest count as on track.
+
+**Maths & logic.** For a stop with in-lap $i$ and out-lap $o$, $\text{loss} = (t_i - \tilde r_i) + (t_o - \tilde r_o)$, where $\tilde r$ is the median of other cars' clean lap times that started within 60 s. With $g$ the median loss over green stops, a stop under the period saved $g - \text{loss}$; the period's figure is the median over its stops.
+
+**Alternatives & trade-offs.**
+- *Same lap number as the reference*: wrong for lapped cars and often too few cars.
+- *A fixed pit loss per circuit*: not in any data source the app reads, and it changes with the pit-lane speed limit.
+- *Any car's lap start as the restart*: a lapped car crossing the line moved the restart early; the leader's is used.
+
+**Consequences & guardrails.** On Qatar 2025 (Safety Car laps 7–10) the green pit loss is 27.4 s and 17 of 20 cars pitted, saving about 26–30 s each, while Piastri and Norris stayed out. The 2026 British GP shows two VSCs and a Safety Car the race finished behind, with the restart call cancelled. A stop without two reference cars has no figure and is left out of the period's median. `_load_sc_impact` returns no periods on any error. `tests/test_sc_impact.py` (13 tests) and `tests/test_race_control_classify.py` (2 tests).
