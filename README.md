@@ -4,6 +4,7 @@ A professional-grade **Streamlit + FastF1** dashboard with a dynamic, data-drive
 
 Select a season, Grand Prix, session, driver and lap, then explore:
 
+
 - **Telemetry & head-to-head:** 6-channel high-frequency telemetry, speed and continuous time deltas, the **micro-sector dominance timeline** (50 m speed/time gains matched to official sector times), and multi-year lap comparisons.
 - **Corners & driving style:** braking dynamics, corner exit traction, gear shift strategy, **standing-start launch telemetry** (reaction time, 0–100/200 km/h & clutch bite), **corner geometry** (radius-coloured racing line and early/late apex) and the Driving Style DNA radar.
 - **Pace, tyres & strategy:** lap time history, fuel-adjusted pace, tyre stint timelines and degradation, the pit window and strategy re-optimisation simulator, pit lane transit loss, clean vs dirty air pace, the **official overtake map** (every on-track pass by corner), and **battles & DRS trains** (who spent the race within 1 s of whom).
