@@ -5153,6 +5153,7 @@ def _render_sc_impact_section(sess_k: str, sess, laps_df: pd.DataFrame, session_
     if str(session_type).upper() not in {"R", "S", "RACE", "SPRINT"} or laps_df is None or laps_df.empty:
         return
     st.markdown("<div class='section-title'>🚨 Safety Car & VSC Strategy Impact</div>", unsafe_allow_html=True)
+    # 1. Load cached neutralisation periods and map selected driver IDs to 3-letter codes
     data = _load_sc_impact(sess_k, sess, laps_df)
     periods, green = data["periods"], data["green_loss"]
     if not periods:
@@ -5166,6 +5167,7 @@ def _render_sc_impact_section(sess_k: str, sess, laps_df: pd.DataFrame, session_
         except Exception:
             codes[d] = d
 
+    # 2. Let the user pick one neutralisation period (radio shown only when there are 2+)
     labels = [p["label"] for p in periods]
     choice = st.radio("Period", labels, horizontal=True, key=f"sci_period_{sess_k}",
                       help="Each Safety Car, Virtual Safety Car or red flag in the session, in order.") if len(labels) > 1 else labels[0]
@@ -5173,6 +5175,7 @@ def _render_sc_impact_section(sess_k: str, sess, laps_df: pd.DataFrame, session_
     t = p["table"]
     running = t[t["Status"] == "Running"]
     pitted = t[t["Pitted"]]
+    # Match FIA flag colours: orange for SC, yellow for VSC, red for Red Flag
     accent = "#FF8C00" if p["kind"] == "SC" else "#FFD700" if p["kind"] == "VSC" else "#DC0000"
 
     # ── Cards ──
