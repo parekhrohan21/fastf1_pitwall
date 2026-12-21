@@ -1930,11 +1930,12 @@ _frag_race_control()
 @st.fragment
 def _frag_sc_impact():
     """Fragment wrapper for _render_sc_impact_section (#215); same gating and tabs as _frag_battles."""
+    # Check both sessions so session-compare mode still shows the fragment if either is a Race/Sprint
     _types = [_da_session_type] + ([str(getattr(sess2, "name", ""))] if sess2 is not None else [])
     if not any(t.upper() in {"RACE", "SPRINT", "R", "S"} for t in _types):
         return
     if sess2 is not None:
-        # Session compare: one tab per session; the prefixes keep widget keys unique
+        # Session compare: one tab per session; s1_/s2_ prefixes prevent widget key collisions if comparing the same session
         tab_s1, tab_s2 = st.tabs([f"Session 1 ({year1})", f"Session 2 ({year2})"])
         with tab_s1:
             _render_sc_impact_section(f"s1_{sess_key}", sess, _all_laps1, _types[0], [driver1], _fmt_driver1)
@@ -2107,12 +2108,14 @@ def _frag_championship():
 
     st.markdown("<div class='section-title'>🏆 Championship Progression & Title Scenarios</div>", unsafe_allow_html=True)
     if sess2 is not None:
+        # s1_/s2_ prefixes keep the Drivers/Constructors radio and load button keys unique across tabs
         tab_t1, tab_t2 = st.tabs([f"Session 1 ({year1})", f"Session 2 ({year2})"])
         with tab_t1:
             _section(f"s1_{sess_key}", sess, year1, session_label, [driver1], [colour1])
         with tab_t2:
             _section(f"s2_{sess_key2}", sess2, year2, session_label2, [driver2], [colour2])
     else:
+        # _hl_drivers / _hl_colours were populated in the single-session classification block above
         _section(sess_key, sess, year1, session_label, _hl_drivers, _hl_colours)
 
 _frag_championship()
