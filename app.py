@@ -73,7 +73,7 @@ Render flow
                             gap to leader (#206), race control fragment (#118),
                             Safety Car & VSC strategy impact fragment (#215),
                             team radio fragment (#211),
-                            race position (#207), track map fragment, and
+                            race position (#207), track map fragment (#203),
                             championship standings & official classification, and
                             championship progression & title scenarios fragment (#214).
 11. PDF export & footer     sidebar debrief PDF exporter bundling ``_export_figs``.
@@ -1995,9 +1995,8 @@ else:
                              [colour1] + ([colour2] if compare and driver2 else []), _fmt_driver1)
     if _pos_fig:
         _export_figs["Position History"] = _pos_fig
-        # The position chart is the last figure that gets added to the PDF export, so
-        # the PDF export button is drawn after it.
-        
+# Position History is the last figure registered in _export_figs, so the sidebar
+# PDF export button is rendered after this section (at the end of Stage 11).
 
 # ── Track Map ─────────────────────────────────────────────────────────────────
 # CHANGE (#203): Isolate Track Map tabs, corner selectors & race replay inside
