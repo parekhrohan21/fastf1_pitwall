@@ -3932,6 +3932,8 @@ def build_sc_slope_fig(period: dict | None, colours: dict, highlight: list[str] 
     table = period.get("table") if period else None
     if table is None or table.empty:
         return None
+    # 1. Build 2 columns (Before -> Finish) when the race ended under the neutralisation,
+    #    or 3 columns (Before -> Restart line -> One lap after) when racing resumed.
     cols = [("Before", f"Before<br>end of lap {period['before_lap']}"),
             ("Restart", f"Restart line<br>end of lap {period['pre_lap']}" if period.get("after_lap")
              else f"Finish<br>lap {period['pre_lap']}")]
@@ -3940,6 +3942,8 @@ def build_sc_slope_fig(period: dict | None, colours: dict, highlight: list[str] 
     xs = [label for _, label in cols]
     highlight = set(highlight or [])
     fig = go.Figure()
+    # 2. Draw non-pitted cars first (dotted) so cars that stopped under the SC/VSC (solid + diamond)
+    #    and highlighted drivers (thicker lines) render cleanly on top.
     for r in table.sort_values("Pitted").itertuples(index=False):
         ys = [getattr(r, c) for c, _ in cols]
         if all(pd.isna(v) for v in ys[1:]):
@@ -3955,11 +3959,13 @@ def build_sc_slope_fig(period: dict | None, colours: dict, highlight: list[str] 
             opacity=1.0 if hl or r.Pitted or not highlight else 0.55,
             hovertemplate=f"<b>{r.Driver}</b> · %{{x}}: P%{{y}}<br>{stop}<extra></extra>",
         ))
+        # 3. Label each driver just outside the start and end columns for fast scanning.
         for x, y, side in ((xs[0], ys[0], "right"), (xs[-1], ys[-1], "left")):
             if pd.notna(y):
                 fig.add_annotation(x=x, y=y, text=f"<b>{r.Driver}</b>" if hl else r.Driver, showarrow=False,
                                    xanchor=side, xshift=-12 if side == "right" else 12,
                                    font=dict(size=11 if hl else 10, color=colour if hl or r.Pitted else _OVERTAKE_TEXT))
+    # 4. Invert the y-axis so P1 sits at the top and scale chart height to the field size.
     n = int(table[["Before", "Restart"]].max().max())
     fig.update_yaxes(autorange=False, range=[n + 0.7, 0.3], dtick=1, title_text="Position",
                      gridcolor="rgba(128,128,128,0.12)", zeroline=False)
