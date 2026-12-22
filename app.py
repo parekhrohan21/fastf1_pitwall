@@ -563,12 +563,14 @@ if load_btn:
                 st.session_state["sess_key2"] = None
                 err_msg2 = str(e).rstrip(".") + "."
                 if livetiming_rejects_requests():
+                    # Upstream outage: surface a clear network/API message rather than a misleading lap error
                     st.error(
                         "**Upstream F1 data servers are unreachable**\n\n"
                         "Both the free OpenF1/Jolpica APIs and F1's live-timing server failed to respond. "
                         "Check your network connection and click **⬇️ Load Session(s)** to retry."
                     )
                 else:
+                    # Cache was already cleared above so clicking Load again triggers a clean re-fetch
                     st.error(
                         f"**Session Loading Error (Session 2)**\n\n"
                         f"FastF1 could not load the lap data: {err_msg2}\n\n"
@@ -1024,6 +1026,7 @@ else:
         # Session compare: one tab per session; otherwise one table with the
         # selected driver(s) highlighted
         if sess2 is not None:
+            # Session compare: build one independent simulated leaderboard per loaded session
             tab_l1, tab_l2 = st.tabs([f"Session 1 Leaderboard ({year1})", f"Session 2 Leaderboard ({year2})"])
             with tab_l1:
                 _sim_df1 = _build_fuel_sim_leaderboard(sess_key, _fuel_effect, _all_laps1)
@@ -1038,6 +1041,7 @@ else:
                 else:
                     _render_fuel_sim_leaderboard(_sim_df2, [driver2], [colour2], _fmt_driver2)
         else:
+            # Single session: highlight Driver 1 (plus Driver 2 when Compare Mode is on)
             _sim_df = _build_fuel_sim_leaderboard(sess_key, _fuel_effect, _all_laps1)
             if _sim_df is None or _sim_df.empty:
                 st.info("No data available to simulate fuel-corrected qualifying order.")
@@ -1215,6 +1219,7 @@ with col_fuel1:
     )
 with col_fuel2:
     if decouple_fuel:
+        # When decoupled, fuel burn (~0.035 s/lap default) is subtracted from lap time progression
         fuel_burn_rate = st.slider(
             "Fuel Burn Sensitivity (s/lap)",
             min_value=0.010,
@@ -1225,6 +1230,7 @@ with col_fuel2:
             help="Customizable pace gain per lap from burning race fuel. Standard Grand Prix average is ~0.035 s/lap."
         )
     else:
+        # Raw mode: leave lap times uncorrected for fuel weight loss
         fuel_burn_rate = 0.0
 
 # Per-stint degradation fits for each driver: fuel-corrected or raw
@@ -1292,6 +1298,7 @@ else:
             f"</tr>"
         )
 
+    # Render the unindented HTML summary card (avoids CommonMark code-block parsing, #4704403)
     rate_col_header = "Degradation Rate (True vs Raw)" if decouple_fuel else "Degradation Rate"
     st.markdown(
         f"<div style='background:var(--secondary-background-color); "
@@ -1560,6 +1567,7 @@ else:
             title = f"{drv_lbl}  ·  {lt}"
             fig = build_chart([(drv_lbl, colour, tel)], title, fig_width=7, selected_channels=selected_channels)
             if fig is not None:
+                # Always close Matplotlib figures after rendering to prevent memory leaks across reruns
                 st.pyplot(fig, width="stretch")
                 plt.close(fig)
             else:
@@ -1626,6 +1634,7 @@ st.markdown("<div class='section-title'>Fastest Laps Leaderboard</div>", unsafe_
 
 # Every driver's fastest lap, ranked; selected drivers highlighted
 if sess2 is not None:
+    # Session compare: show separate fastest-lap tables for Session 1 and Session 2
     tab_lb1, tab_lb2 = st.tabs([f"Session 1 Leaderboard ({year1})", f"Session 2 Leaderboard ({year2})"])
     with tab_lb1:
         _lb1 = _build_leaderboard(sess_key, _all_laps1)
@@ -1640,6 +1649,7 @@ if sess2 is not None:
         else:
             _render_leaderboard(_lb2, [driver2], [colour2], _fmt_driver2)
 else:
+    # Single session: highlight Driver 1 (plus Driver 2 when Compare Mode is active)
     _lb = _build_leaderboard(sess_key, _all_laps1)
     if _lb is None or _lb.empty:
         st.info("Leaderboard not available for this session.")
@@ -1809,6 +1819,7 @@ def _frag_teammate_battle():
     """
     st.markdown("<div class='section-title'>Intra-Team Teammate Battle & Qualifying Delta Matrix</div>", unsafe_allow_html=True)
     if sess2 is not None:
+        # Session compare: each tab highlights its own session's selected driver
         tab_tb1, tab_tb2 = st.tabs([f"Session 1 Teammate Battles ({year1})", f"Session 2 Teammate Battles ({year2})"])
         with tab_tb1:
             _render_teammate_battle_section(
@@ -1818,6 +1829,7 @@ def _frag_teammate_battle():
                 compare=compare, fmt_func=_fmt_driver1
             )
         with tab_tb2:
+            # Session 2 has only one driver selected, so disable head-to-head highlighting there
             _render_teammate_battle_section(
                 sess_key2, _all_laps2, _sess_obj=sess2,
                 highlight_driver1=driver2, highlight_driver2=None,
