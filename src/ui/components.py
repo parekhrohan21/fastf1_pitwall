@@ -44,7 +44,8 @@ from src.data.loader import (
     CHAMP_NO_POINTS, ChampFetchError, _build_points_progression, _champ_contention, _champ_fl_point,
     _champ_max_left, _champ_points, _earliest_clinch, _leader_requirement, _load_championship_state,
     _load_session_swing, _magic_number, _next_event_scenarios,
-    BATTLE_VSC_END_S, SCI_KINDS, SCI_REF_WINDOW_S, _load_sc_impact
+    BATTLE_VSC_END_S, SCI_KINDS, SCI_REF_WINDOW_S, _load_sc_impact,
+    _build_ghost_lap_cached
 )
 from src.charts.plotly import (
     _lap_history_fig, _fuel_pace_fig, _stint_fig, _gap_chart_fig,
@@ -59,7 +60,7 @@ from src.charts.plotly import (
     build_launch_analysis_fig, build_team_radio_fig,
     build_overtake_map_fig, build_overtake_hotspots_fig,
     build_battle_gantt_fig, build_drs_train_fig, build_close_time_fig, build_points_progression_fig,
-    build_sc_slope_fig
+    build_sc_slope_fig, build_ghost_lap_fig
 )
 # CHANGE (#203): Defer importing src.charts.video (Pillow / imageio) until _render_brag_video_section runs.
 
@@ -5244,4 +5245,160 @@ def _render_sc_impact_section(sess_k: str, sess, laps_df: pd.DataFrame, session_
             "leader's next lap start after \"Safety Car in this lap\". Under a red flag tyres can be changed for free, "
             "so no time lost is given.\n"
             "- **Gap at Restart / After 1 Lap** are seconds behind the car one place ahead at the line."
+        )
+
+
+# ── Ghost Lap Head-to-Head Animation (Issue #216) ─────────────────────────────
+def _render_ghost_lap_section(
+    sess_k1: str,
+    sess_k2: str | None,
+    lap1,
+    lap2,
+    driver1: str,
+    driver2: str,
+    colour1: str,
+    colour2: str,
+    same_circuit: bool = True,
+    fmt_func1=None,
+    fmt_func2=None,
+    key_suffix: str = "ghost",
+) -> None:
+    """Render the on-demand Ghost Lap Head-to-Head circuit animation (#216).
+
+    Works in both Driver Compare and Session Compare when both laps are on the same
+    circuit (refuses different circuits). Builds the Plotly animation only on button
+    press and caches it in `st.session_state` keyed by laps and playback speed.
+    """
+    # CHANGE (#216): Refuse cross-circuit session comparisons where X/Y outlines differ
+    if not same_circuit:
+        st.info("ℹ️ Ghost Lap animation compares two laps on the same circuit. Select two sessions from the same Grand Prix to race them head-to-head.")
+        return
+    if lap1 is None or lap2 is None or not driver1 or not driver2:
+        st.info("ℹ️ Select two laps in Compare Mode to launch the Ghost Lap animation.")
+        return
+
+    lbl1 = fmt_func1(driver1) if callable(fmt_func1) else str(driver1)
+    lbl2 = fmt_func2(driver2) if callable(fmt_func2) else str(driver2)
+    sk2 = sess_k2 or sess_k1
+    try:
+        ln1 = int(lap1.get("LapNumber", -1))
+    except Exception:
+        ln1 = -1
+    try:
+        ln2 = int(lap2.get("LapNumber", -1))
+    except Exception:
+        ln2 = -1
+    base_key = f"ghost_{sess_k1}_{driver1}_{ln1}_vs_{sk2}_{driver2}_{ln2}_{key_suffix}"
+
+    # 1. Playback speed picker (1x-8x) + on-demand Build button so frames are never built eagerly
+    col_spd, col_btn = st.columns([1.4, 1.6])
+    with col_spd:
+        speed_label = st.radio(
+            "Playback speed",
+            ["1×", "2×", "4×", "8×"],
+            index=1,
+            horizontal=True,
+            key=f"ghost_spd_{base_key}",
+            help="Controls animation frame speed (1× real-time up to 8× fast-forward).",
+        )
+    speed_mult = float(speed_label.replace("×", ""))
+    fig_state_key = f"ghost_fig_{base_key}_{speed_mult:g}"
+    data_state_key = f"ghost_data_{base_key}"
+
+    with col_btn:
+        st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+        build_clicked = st.button(
+            "🎬 Build Ghost Lap Animation" if fig_state_key not in st.session_state else "🔄 Rebuild Ghost Lap Animation",
+            key=f"ghost_btn_{base_key}",
+            width="stretch",
+        )
+
+    # 2. Fetch merged X/Y + car telemetry and compile animation frames only on button press
+    if build_clicked or (data_state_key in st.session_state and fig_state_key not in st.session_state):
+        with st.spinner("Aligning laps and building Ghost Lap animation..."):
+            if data_state_key not in st.session_state or build_clicked:
+                tel1 = _get_telemetry_for_map(lap1, driver1, sess_k1)
+                tel2 = _get_telemetry_for_map(lap2, driver2, sk2)
+                if tel1 is None or tel1.empty or tel2 is None or tel2.empty:
+                    st.warning("⚠️ Merged position and car telemetry is not available for one or both selected laps.")
+                    return
+
+                def _td_sec(val):
+                    try:
+                        td = pd.to_timedelta(val)
+                        s = float(td.total_seconds())
+                        return s if pd.notna(td) and s > 0 else None
+                    except Exception:
+                        return None
+
+                lap_times = (_td_sec(lap1.get("LapTime")), _td_sec(lap2.get("LapTime")))
+                sec_times = (
+                    _td_sec(lap1.get("Sector1Time")), _td_sec(lap1.get("Sector2Time")),
+                    _td_sec(lap2.get("Sector1Time")), _td_sec(lap2.get("Sector2Time")),
+                )
+                gdata = _build_ghost_lap_cached(base_key, tel1, tel2, lap_times_s=lap_times, sector_times_s=sec_times)
+                if not gdata:
+                    st.warning("⚠️ Could not align GPS position coordinates (X/Y) for these two laps.")
+                    return
+                st.session_state[data_state_key] = gdata
+
+            gdata = st.session_state[data_state_key]
+            fig_ghost = build_ghost_lap_fig(gdata, lbl1, lbl2, colour1, colour2, speed_mult=speed_mult)
+            if fig_ghost is None:
+                st.warning("⚠️ Unable to build the Ghost Lap animation figure.")
+                return
+            st.session_state[fig_state_key] = fig_ghost
+
+    if fig_state_key not in st.session_state:
+        st.caption(
+            f"Click **🎬 Build Ghost Lap Animation** to race **{lbl1}** (Lap {ln1}) against **{lbl2}** (Lap {ln2}) "
+            "on a shared clock. Built on demand and cached for instant replay."
+        )
+        return
+
+    # 3. Render summary KPI cards (lap times & official finish gap) + animated circuit figure
+    gdata = st.session_state.get(data_state_key)
+    if gdata:
+        final_gap = gdata["final_gap_s"]
+        if abs(final_gap) < 0.0005:
+            gap_str, gap_sub, gap_col = "0.000 s", "Dead heat at the line", "#888888"
+        elif final_gap > 0:
+            gap_str, gap_sub, gap_col = f"+{final_gap:.3f} s", f"{lbl1} faster at the line", colour1
+        else:
+            gap_str, gap_sub, gap_col = f"+{abs(final_gap):.3f} s", f"{lbl2} faster at the line", colour2
+
+        c1, c2, c3 = st.columns(3)
+        cards = [
+            (f"{lbl1} · Lap {ln1}", format_laptime(pd.to_timedelta(gdata["dur1"], unit="s")), "Reference trace", colour1),
+            (f"{lbl2} · Lap {ln2}", format_laptime(pd.to_timedelta(gdata["dur2"], unit="s")), "Ghost trace", colour2),
+            ("Final Gap at Line", gap_str, gap_sub, gap_col),
+        ]
+        for col, (title, val, sub, acc) in zip((c1, c2, c3), cards):
+            col.markdown(
+                f"<div class='metric-card' style='--accent:{acc}; margin-bottom:12px;'>"
+                f"<div class='metric-label'>{title}</div>"
+                f"<div class='metric-value' style='font-size: clamp(15px, 1.8vw, 21px);'>{val}</div>"
+                f"<div style='font-size:11px; opacity:0.7; margin-top:2px;'>{sub}</div></div>",
+                unsafe_allow_html=True,
+            )
+        if gdata.get("synthetic"):
+            st.caption("ℹ️ One or both laps use estimated corner-interpolated coordinates because live GPS was unavailable.")
+
+    # CHANGE (#208): unique key scoped to both laps and speed prevents StreamlitDuplicateElementId
+    st.plotly_chart(
+        st.session_state[fig_state_key],
+        width="stretch",
+        key=f"ghost_chart_{base_key}_{speed_mult:g}",
+        config={"displayModeBar": False},
+    )
+
+    with st.expander("ℹ️ How to read this"):
+        st.markdown(
+            "- Both cars leave the start/finish square at **0:00.0** on a shared clock, using the same "
+            "distance and sector-line alignment as the **Micro-Sector** section so the final gap matches the "
+            "official lap time difference.\n"
+            "- The live HUD above the circuit shows elapsed time, who is ahead at that exact moment (in seconds), "
+            "and each car's instantaneous **speed (km/h)** and **gear**.\n"
+            "- Use **▶ Play** / **⏸ Pause**, switch playback speed (**1×–8×**), or drag the scrubber bar to "
+            "inspect braking zones and corner exits frame by frame."
         )
