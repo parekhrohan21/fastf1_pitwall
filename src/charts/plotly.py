@@ -3973,3 +3973,180 @@ def build_sc_slope_fig(period: dict | None, colours: dict, highlight: list[str] 
     fig.update_layout(height=max(380, 26 * n + 90), margin=dict(l=60, r=60, t=10, b=50), hovermode="closest",
                       paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
     return fig
+
+
+# ── Ghost Lap Head-to-Head Animation (Issue #216) ─────────────────────────────
+def build_ghost_lap_fig(
+    ghost_data: dict | None,
+    label1: str,
+    label2: str,
+    colour1: str,
+    colour2: str,
+    speed_mult: float = 1.0,
+) -> go.Figure | None:
+    """Build an animated Plotly circuit figure racing two selected laps head-to-head (#216).
+
+    Draws the static circuit outline once in trace 0 and updates only the two car markers
+    (traces 2 & 3) plus a live HUD annotation (elapsed time, running gap, speed and gear)
+    on every frame. Includes Play/Pause controls scaled by `speed_mult` (1x–8x) and a
+    scrubber slider to jump to any point of the lap.
+    """
+    if not ghost_data or not len(ghost_data.get("t_grid", [])):
+        return None
+
+    t_grid = np.asarray(ghost_data["t_grid"], dtype=float)
+    track_x = np.asarray(ghost_data["track_x"], dtype=float)
+    track_y = np.asarray(ghost_data["track_y"], dtype=float)
+    c1, c2 = ghost_data["car1"], ghost_data["car2"]
+    gap_s = np.asarray(ghost_data["gap_s"], dtype=float)
+    short1 = str(label1).split("·")[0].strip() or str(label1)
+    short2 = str(label2).split("·")[0].strip() or str(label2)
+
+    # 1. Scale animation frame duration by playback speed (1x–8x), clamped >= 25 ms
+    dt_s = float(np.median(np.diff(t_grid))) if len(t_grid) > 1 else 0.5
+    mult = max(0.5, min(float(speed_mult or 1.0), 8.0))
+    frame_ms = max(25, int(round(dt_s * 1000.0 / mult)))
+
+    def _fmt_t(sec: float) -> str:
+        m, s = int(sec // 60), sec % 60.0
+        return f"{m}:{s:04.1f}"
+
+    def _fmt_car_hud(short: str, spd: float, gear: float) -> str:
+        spd_txt = f"{spd:.0f} km/h" if np.isfinite(spd) else "—"
+        gear_txt = f"G{int(round(gear))}" if np.isfinite(gear) and gear > 0 else "—"
+        return f"<b>{short}</b> {spd_txt} · {gear_txt}"
+
+    def _hud_text(i: int) -> str:
+        g = float(gap_s[i])
+        if abs(g) < 0.005:
+            gap_txt = "Gap: <b>Level</b>"
+        elif g > 0:
+            gap_txt = f"<span style='color:{colour1};'><b>{short1} +{g:.3f}s</b></span>"
+        else:
+            gap_txt = f"<span style='color:{colour2};'><b>{short2} +{abs(g):.3f}s</b></span>"
+        return (
+            f"⏱ <b>{_fmt_t(float(t_grid[i]))}</b>  |  {gap_txt}  |  "
+            f"{_fmt_car_hud(short1, float(c1['speed'][i]), float(c1['gear'][i]))}  |  "
+            f"{_fmt_car_hud(short2, float(c2['speed'][i]), float(c2['gear'][i]))}"
+        )
+
+    def _hud_annot(i: int) -> list[dict]:
+        return [dict(
+            text=_hud_text(i), x=0.5, y=1.06, xref="paper", yref="paper",
+            xanchor="center", yanchor="bottom", showarrow=False,
+            font=dict(size=12, color="#e8e8e8"),
+            bgcolor="rgba(18,18,22,0.85)", bordercolor="rgba(128,128,128,0.35)",
+            borderwidth=1, borderpad=6,
+        )]
+
+    # 2. Base traces: static track outline (0), Start/Finish marker (1), Car 1 (2), Car 2 (3)
+    init_traces = [
+        go.Scatter(
+            x=track_x, y=track_y, mode="lines",
+            line=dict(color="rgba(140,140,150,0.55)", width=12),
+            showlegend=False, hoverinfo="skip",
+        ),
+        go.Scatter(
+            x=[float(track_x[0])], y=[float(track_y[0])], mode="markers",
+            marker=dict(symbol="square", size=10, color="#ffffff", line=dict(color="#111111", width=2)),
+            name="Start / Finish", hovertemplate="<b>Start / Finish</b><extra></extra>",
+        ),
+        go.Scatter(
+            x=[float(c1["x"][0])], y=[float(c1["y"][0])], mode="markers+text",
+            marker=dict(color=colour1, size=16, line=dict(color="#ffffff", width=2)),
+            text=[short1], textposition="top center",
+            textfont=dict(size=10, color=colour1),
+            name=label1, hovertemplate=f"<b>{label1}</b><extra></extra>",
+        ),
+        go.Scatter(
+            x=[float(c2["x"][0])], y=[float(c2["y"][0])], mode="markers+text",
+            marker=dict(color=colour2, size=16, line=dict(color="#ffffff", width=2)),
+            text=[short2], textposition="bottom center",
+            textfont=dict(size=10, color=colour2),
+            name=label2, hovertemplate=f"<b>{label2}</b><extra></extra>",
+        ),
+    ]
+
+    # 3. Animation frames: update ONLY traces [2, 3] (car positions) + HUD annotation
+    #    so the static circuit outline is never duplicated in the frame payload
+    frames = []
+    slider_steps = []
+    label_stride = max(1, len(t_grid) // 12)
+    for i, t_val in enumerate(t_grid):
+        fname = _fmt_t(float(t_val))
+        frames.append(go.Frame(
+            name=fname,
+            traces=[2, 3],
+            data=[
+                go.Scatter(x=[float(c1["x"][i])], y=[float(c1["y"][i])]),
+                go.Scatter(x=[float(c2["x"][i])], y=[float(c2["y"][i])]),
+            ],
+            layout=go.Layout(annotations=_hud_annot(i)),
+        ))
+        slider_steps.append(dict(
+            args=[[fname], dict(
+                frame=dict(duration=frame_ms, redraw=False),
+                transition=dict(duration=0),
+                mode="immediate",
+            )],
+            label=fname if (i % label_stride == 0 or i == len(t_grid) - 1) else "",
+            method="animate",
+        ))
+
+    # 4. Layout with Play/Pause buttons (scaled by speed_mult) and timeline scrubber
+    layout = go.Layout(
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        showlegend=True,
+        legend=dict(
+            orientation="h", yanchor="bottom", y=-0.04, xanchor="right", x=1.0,
+            font=dict(size=11),
+        ),
+        xaxis=dict(visible=False, scaleanchor="y", scaleratio=1),
+        yaxis=dict(visible=False),
+        height=580,
+        margin=dict(l=10, r=10, t=58, b=82),
+        annotations=_hud_annot(0),
+        updatemenus=[dict(
+            type="buttons", showactive=False,
+            x=0.02, y=-0.12, xanchor="left",
+            buttons=[
+                dict(
+                    label=f"▶  Play ({mult:g}×)",
+                    method="animate",
+                    args=[None, dict(
+                        frame=dict(duration=frame_ms, redraw=False),
+                        transition=dict(duration=0),
+                        fromcurrent=True, mode="immediate",
+                    )],
+                ),
+                dict(
+                    label="⏸  Pause",
+                    method="animate",
+                    args=[[None], dict(
+                        frame=dict(duration=0, redraw=False),
+                        transition=dict(duration=0),
+                        mode="immediate",
+                    )],
+                ),
+            ],
+            font=dict(color="#ccc", size=12),
+            bgcolor="#1a1a1a", bordercolor="#333",
+            pad=dict(r=10, t=8),
+        )],
+        sliders=[dict(
+            active=0,
+            steps=slider_steps,
+            currentvalue=dict(
+                prefix="Lap time  ",
+                font=dict(color="#888", size=11),
+                visible=True, xanchor="center",
+            ),
+            pad=dict(t=46, b=8),
+            font=dict(color="#666", size=9),
+            bgcolor="#111", bordercolor="#222",
+            tickcolor="#333",
+            len=0.76, x=0.22,
+        )],
+    )
+    return go.Figure(data=init_traces, layout=layout, frames=frames)
