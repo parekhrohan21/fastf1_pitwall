@@ -10694,3 +10694,162 @@ def _load_sc_impact(sess_k: str, _sess_obj, laps_df: pd.DataFrame) -> dict:
     except Exception as exc:
         logging.debug(f"SC impact failed for {sess_k}: {exc}")
         return {"periods": [], "green_loss": None}
+
+
+# ── Ghost Lap Head-to-Head Animation (Issue #216) ─────────────────────────────
+# CHANGE (#216): Align two selected laps onto a shared time base so both cars
+# can race head-to-head on the circuit outline with live gap, speed and gear.
+# Reuses _monotone_trace() and _sector_distances() from Micro-Sector (#199) so
+# the final gap at the finish line matches the official lap time difference.
+GHOST_LAP_STEP_S = 0.5       # target frame interval (s); ~160-200 frames for a normal lap
+GHOST_LAP_MAX_FRAMES = 300   # cap frame count on long/wet laps to keep browser payloads light
+GHOST_TRACK_MAX_PTS = 400    # thinned static circuit outline points (drawn once, not per frame)
+
+
+def _build_ghost_lap_data(
+    tel1_df: pd.DataFrame,
+    tel2_df: pd.DataFrame,
+    lap_times_s: tuple | None = None,
+    sector_times_s: tuple | None = None,
+    step_s: float = GHOST_LAP_STEP_S,
+    max_frames: int = GHOST_LAP_MAX_FRAMES,
+) -> dict | None:
+    """Build time-aligned Ghost Lap animation arrays for two laps on the same circuit (#216).
+
+    Reuses `_monotone_trace` and `_sector_distances` from `#199` so both traces have
+    monotonic distance and endpoints anchored to official lap times when available.
+    Positive `gap_s` means Driver 1 is ahead (Driver 2 reaches that point later); at the
+    finish line `final_gap_s == dur2 - dur1`.
+    """
+    # 1. Clean both telemetry traces and anchor ends to official lap times when supplied
+    lt1, lt2 = tuple(lap_times_s)[:2] if lap_times_s and len(lap_times_s) >= 2 else (None, None)
+    tr1, tr2 = _monotone_trace(tel1_df, lt1), _monotone_trace(tel2_df, lt2)
+    if tr1 is None or tr2 is None:
+        return None
+    if not {"X", "Y"} <= set(tr1.columns) or not {"X", "Y"} <= set(tr2.columns):
+        return None
+
+    x1_raw = pd.to_numeric(tr1["X"], errors="coerce").astype(float).to_numpy()
+    y1_raw = pd.to_numeric(tr1["Y"], errors="coerce").astype(float).to_numpy()
+    x2_raw = pd.to_numeric(tr2["X"], errors="coerce").astype(float).to_numpy()
+    y2_raw = pd.to_numeric(tr2["Y"], errors="coerce").astype(float).to_numpy()
+    ok1 = np.isfinite(x1_raw) & np.isfinite(y1_raw)
+    ok2 = np.isfinite(x2_raw) & np.isfinite(y2_raw)
+    if ok1.sum() < 10 or ok2.sum() < 10:
+        return None
+
+    # 2. Align Driver 2's distance onto Driver 1's reference lap length L using sector knots
+    L = float(tr1["Distance"].iloc[-1])
+    L2 = float(tr2["Distance"].iloc[-1])
+    d1 = tr1["Distance"].to_numpy(dtype=float)
+    d2_raw = tr2["Distance"].to_numpy(dtype=float)
+    st_ = tuple(sector_times_s) if sector_times_s else ()
+    s1_s, s2_s = (st_[0], st_[1]) if len(st_) >= 2 else (None, None)
+    sec_bounds = _sector_distances(tr1, s1_s, s2_s, L)
+    knots2, knots1 = [0.0, L2], [0.0, L]
+    if len(st_) >= 4 and st_[2] and st_[3]:
+        b2 = _sector_distances(tr2, st_[2], st_[3], L2)
+        if b2 != [L2 / 3.0, 2.0 * L2 / 3.0] and sec_bounds != [L / 3.0, 2.0 * L / 3.0]:
+            knots2, knots1 = [0.0, *b2, L2], [0.0, *sec_bounds, L]
+    d2 = np.interp(d2_raw, knots2, knots1)
+
+    # 3. Normalise elapsed time arrays so each trace spans [0, dur_i] exactly
+    t1 = tr1["_t"].to_numpy(dtype=float).copy()
+    t2 = tr2["_t"].to_numpy(dtype=float).copy()
+    if t1[-1] <= 0 or t2[-1] <= 0:
+        return None
+    dur1 = float(lt1) if lt1 and np.isfinite(lt1) and lt1 > 0 else float(t1[-1])
+    dur2 = float(lt2) if lt2 and np.isfinite(lt2) and lt2 > 0 else float(t2[-1])
+    if abs(t1[-1] - dur1) > 1e-6:
+        t1 = t1 * (dur1 / t1[-1])
+    if abs(t2[-1] - dur2) > 1e-6:
+        t2 = t2 * (dur2 / t2[-1])
+
+    # 4. Build the shared animation clock from 0 to max(dur1, dur2), capped at max_frames
+    t_end = max(dur1, dur2)
+    eff_step = max(float(step_s), t_end / max(int(max_frames) - 1, 1))
+    t_grid = np.arange(0.0, t_end, eff_step, dtype=float)
+    if len(t_grid) == 0 or t_end - t_grid[-1] > 1e-6:
+        t_grid = np.append(t_grid, t_end)
+    else:
+        t_grid[-1] = t_end
+
+    def _interp_ch(tr, t_arr, t_q, col, default=np.nan):
+        if col not in tr.columns:
+            return np.full(len(t_q), default, dtype=float)
+        v = pd.to_numeric(tr[col], errors="coerce").astype(float).to_numpy()
+        ok = np.isfinite(v)
+        if ok.sum() < 2:
+            return np.full(len(t_q), default, dtype=float)
+        return np.interp(t_q, t_arr[ok], v[ok])
+
+    def _step_ch(tr, t_arr, t_q, col):
+        # Discrete channel (nGear): nearest-previous sample avoids fractional gears
+        if col not in tr.columns:
+            return np.full(len(t_q), np.nan, dtype=float)
+        v = pd.to_numeric(tr[col], errors="coerce").astype(float).to_numpy()
+        idx = np.clip(np.searchsorted(t_arr, t_q, side="right") - 1, 0, len(t_arr) - 1)
+        return v[idx]
+
+    # 5. Clamp each car's clock at its own finish time so the faster car rests at the line
+    tq1 = np.minimum(t_grid, dur1)
+    tq2 = np.minimum(t_grid, dur2)
+    dist1 = np.interp(tq1, t1, d1)
+    dist2 = np.interp(tq2, t2, d2)
+
+    car1 = {
+        "x": np.interp(tq1, t1[ok1], x1_raw[ok1]),
+        "y": np.interp(tq1, t1[ok1], y1_raw[ok1]),
+        "dist": dist1,
+        "speed": _interp_ch(tr1, t1, tq1, "Speed"),
+        "gear": _step_ch(tr1, t1, tq1, "nGear"),
+    }
+    car2 = {
+        "x": np.interp(tq2, t2[ok2], x2_raw[ok2]),
+        "y": np.interp(tq2, t2[ok2], y2_raw[ok2]),
+        "dist": dist2,
+        "speed": _interp_ch(tr2, t2, tq2, "Speed"),
+        "gear": _step_ch(tr2, t2, tq2, "nGear"),
+    }
+
+    # 6. Running gap (s): when Driver 2 reaches Driver 1's current track distance minus tq1.
+    #    Positive = Driver 1 ahead; at the finish (dist1 == L) this equals dur2 - dur1 exactly.
+    t2_at_d1 = np.interp(dist1, d2, t2)
+    gap_s = t2_at_d1 - tq1
+
+    # 7. Thin static circuit outline from Driver 1's valid X/Y coordinates (drawn once)
+    tx, ty = x1_raw[ok1], y1_raw[ok1]
+    thin = max(1, len(tx) // GHOST_TRACK_MAX_PTS)
+    track_x, track_y = tx[::thin], ty[::thin]
+    if len(track_x) >= 2 and (track_x[-1] != tx[-1] or track_y[-1] != ty[-1]):
+        track_x = np.append(track_x, tx[-1])
+        track_y = np.append(track_y, ty[-1])
+
+    synthetic = any(
+        "Source" in df.columns and (df["Source"].astype(str) == "Synthetic").any()
+        for df in (tel1_df, tel2_df) if df is not None
+    )
+    return {
+        "t_grid": t_grid,
+        "dur1": dur1,
+        "dur2": dur2,
+        "final_gap_s": float(dur2 - dur1),
+        "track_x": track_x,
+        "track_y": track_y,
+        "car1": car1,
+        "car2": car2,
+        "gap_s": gap_s,
+        "synthetic": synthetic,
+    }
+
+
+@st.cache_data(show_spinner=False, ttl=3600)
+def _build_ghost_lap_cached(
+    cache_key: str,
+    tel1_df: pd.DataFrame,
+    tel2_df: pd.DataFrame,
+    lap_times_s: tuple | None = None,
+    sector_times_s: tuple | None = None,
+) -> dict | None:
+    """Cached wrapper around `_build_ghost_lap_data` keyed on `cache_key` (#216)."""
+    return _build_ghost_lap_data(tel1_df, tel2_df, lap_times_s=lap_times_s, sector_times_s=sector_times_s)
