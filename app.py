@@ -32,11 +32,11 @@ mechanisms keep reruns fast (#203):
 - ``@st.cache_data(ttl=3600)`` builders in ``loader.py`` are keyed on ``sess_key``
   (``"{year}_{gp}_{session}"``) plus plain ``pd.DataFrame`` lap snapshots, so each
   section's statistics are computed once per session.
-- ``@st.fragment`` wraps eleven interactive heavy sections (``_frag_brag_video``,
+- ``@st.fragment`` wraps twelve interactive heavy sections (``_frag_brag_video``,
   ``_frag_weekend_progression``, ``_frag_teammate_battle``, ``_frag_grid_heatmap``,
   ``_frag_race_control``, ``_frag_team_radio``, ``_frag_overtakes``, ``_frag_battles``, ``_frag_track_map``,
-  ``_frag_championship``, ``_frag_sc_impact``) so widget
-  clicks inside them rerun only that fragment instead of all 34 sections.
+  ``_frag_ghost_lap``, ``_frag_championship``, ``_frag_sc_impact``) so widget
+  clicks inside them rerun only that fragment instead of all 35 sections.
 
 Render flow
 -----------
@@ -74,6 +74,7 @@ Render flow
                             Safety Car & VSC strategy impact fragment (#215),
                             team radio fragment (#211),
                             race position (#207), track map fragment (#203),
+                            ghost lap animation fragment (#216),
                             championship standings & official classification, and
                             championship progression & title scenarios fragment (#214).
 11. PDF export & footer     sidebar debrief PDF exporter bundling ``_export_figs``.
@@ -238,6 +239,7 @@ from src.ui.components import (
     _render_championship_section,      # renders title contention, clinch scenarios, session points swing & points by round (#214)
     _render_team_radio_section,        # renders Team Radio timeline by lap, SC/VSC/red flag lines & audio players (#211)
     render_maps_block,                 # renders 5-tab Track Map suite (Speed/Dominance, Inputs, Replay, Corner, Traction)
+    _render_ghost_lap_section,         # renders on-demand Ghost Lap Head-to-Head circuit animation (1x-8x, #216)
     _render_weekend_progression_section,# renders FP1->Race Weekend Progression chart, mileage & tyre allocation matrix (#156)
     _render_dirty_air_section,         # renders Clean Air vs Dirty Air traffic-zone pace chart & overtaking rate (#157)
     _render_brag_video_section,        # renders PCA Latent-Space Brag Video generator (MP4/GIF) & 3D manifold inspector (#171)
@@ -2013,7 +2015,7 @@ else:
 
 # ── Track Map ─────────────────────────────────────────────────────────────────
 # CHANGE (#203): Isolate Track Map tabs, corner selectors & race replay inside
-# @st.fragment so map interactions never rerun the full 34-section page.
+# @st.fragment so map interactions never rerun the full 35-section page.
 @st.fragment
 def _frag_track_map():
     """Fragment wrapper for render_maps_block (#4, #6, #78, #80, #136, #155, #203).
@@ -2038,6 +2040,35 @@ def _frag_track_map():
                           fmt_func=_fmt_driver1)
 
 _frag_track_map()
+
+
+# ── Ghost Lap Head-to-Head Animation (Issue #216) ─────────────────────────────
+# Races the two selected laps against each other on the circuit outline with a
+# live gap, speed and gear HUD. Works for Driver Compare and Session Compare on
+# the same circuit; built only on button press and cached inside its fragment.
+@st.fragment
+def _frag_ghost_lap():
+    """Fragment wrapper for _render_ghost_lap_section (#216).
+
+    Shown whenever Compare Mode is active with two laps selected. Checks that both
+    sessions share the same circuit (Grand Prix event name) in Session Compare mode,
+    and isolates button clicks and playback-speed changes from the rest of the page.
+    """
+    if not (compare and driver2 and lap1 is not None and lap2 is not None):
+        return
+    st.markdown("<div class='section-title'>👻 Ghost Lap Head-to-Head Animation</div>", unsafe_allow_html=True)
+    # Same-circuit check matches Corner Geometry (#198) and Micro-Sector (#199)
+    try:
+        _same_circuit_gl = sess2 is None or sess2.event["EventName"] == sess.event["EventName"]
+    except Exception:
+        _same_circuit_gl = False
+    _render_ghost_lap_section(
+        sess_key, sess_key2, lap1, lap2, driver1, driver2, colour1, colour2,
+        same_circuit=_same_circuit_gl, fmt_func1=_fmt_driver1, fmt_func2=_fmt_driver2,
+        key_suffix="sesscmp" if sess2 is not None else "single",
+    )
+
+_frag_ghost_lap()
 
 
 # ── Championship Standings & Classification ───────────────────────────────────
