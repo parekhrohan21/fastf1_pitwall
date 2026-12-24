@@ -809,3 +809,13 @@ plus out-lap sector deltas $S_1, S_2, S_3$ against clean sector baselines. A sta
 - *Any car's lap start as the restart*: a lapped car crossing the line moved the restart early; the leader's is used.
 
 **Consequences & guardrails.** On Qatar 2025 (Safety Car laps 7–10) the green pit loss is 27.4 s and 17 of 20 cars pitted, saving about 26–30 s each, while Piastri and Norris stayed out. The 2026 British GP shows two VSCs and a Safety Car the race finished behind, with the restart call cancelled. A stop without two reference cars has no figure and is left out of the period's median. `_load_sc_impact` returns no periods on any error. `tests/test_sc_impact.py` (13 tests) and `tests/test_race_control_classify.py` (2 tests).
+
+---
+
+## ADR-042 — Ghost Lap Head-to-Head Circuit Animation (#216)
+
+**Context.** Users comparing two laps (either Driver Compare in one session or Session Compare across sessions/years on the same circuit) wanted to watch both cars race on a shared clock around the circuit outline with a live running gap, speed, and gear readout, without inflating initial page-load cost or duplicating static track coordinates across hundreds of animation frames.
+
+**Decision.** Reuse `_monotone_trace` and `_sector_distances` from Micro-Sector (`#199`) inside `_build_ghost_lap_data` (`src/data/loader.py`) to anchor both laps to `[0, dur_i]` and align Driver 2's distance piecewise at both drivers' sector lines. Sample both cars onto a shared clock `t_grid` (`GHOST_LAP_STEP_S = 0.5 s`, capped at `GHOST_LAP_MAX_FRAMES = 300`), clamping each car at its own finish time so the faster car rests cleanly at the line. Compute running gap at frame `t` as `t2(dist1(t)) - min(t, dur1)`, guaranteeing `gap_s[0] == 0.0`, positive = Driver 1 ahead, and `gap_s[-1] == dur2 - dur1` (exact official lap time difference). In `build_ghost_lap_fig` (`src/charts/plotly.py`), draw the thinned static circuit outline (`GHOST_TRACK_MAX_PTS = 400`) once in trace 0 and update only traces `[2, 3]` (the two cars) plus a live top HUD annotation per `go.Frame`, with Play/Pause duration scaled by `1×`–`8×`. Render on demand inside a dedicated `@st.fragment` (`_frag_ghost_lap`, `_render_ghost_lap_section`) only after clicking **🎬 Build Ghost Lap Animation**, caching both aligned arrays and figures in `st.session_state`.
+
+**Consequences & guardrails.** Works identically for Driver Compare and same-circuit Session Compare; cleanly refuses cross-circuit comparisons. Merged X/Y + car telemetry (`_get_telemetry_for_map`) is fetched only when the user clicks Build, keeping cold/initial renders unaffected. Synthetic corner-interpolated traces are flagged with a caption. Verified by 7 unit tests in `tests/test_ghost_lap.py` (360 tests across 38 modules).
