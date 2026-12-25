@@ -208,7 +208,7 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 
 > **Note:** On first load, the dashboard automatically defaults to the most recent completed Grand Prix of the current season and selects the session winner (or fastest driver in practice) as Driver 1.
 
-> **In-app help:** Before a session is loaded, the welcome card shows six tiles summarising what Pit Wall covers (telemetry, laps & tyres, head-to-head, weather & Safety Car / VSC impact, overtakes, battles & title scenarios, team radio & race control). Once loaded, the Safety Car & VSC Impact, Team Radio, Overtake Map, Battle & DRS Train and Championship Progression sections each have a collapsed **ℹ️ How to read this** guide, and their filters show a tooltip when you hover the **?** icon.
+> **In-app help:** Before a session is loaded, the welcome card shows six tiles summarising what Pit Wall covers (telemetry, laps & tyres, head-to-head, weather & Safety Car / VSC impact, overtakes, battles & title scenarios, team radio & race control). Once loaded, the Safety Car & VSC Impact, Team Radio, Overtake Map, Battle & DRS Train, Championship Progression and Ghost Lap Animation sections each have a collapsed **ℹ️ How to read this** guide, and their filters show a tooltip when you hover the **?** icon.
 
 1. **Sidebar → Season, Grand Prix & Session**: Pick a year (2018 – present), Grand Prix event, and session type (Race, Qualifying, Sprint, Sprint Qualifying / Sprint Shootout, FP1, FP2, or FP3). To put two sessions side by side (another year, Grand Prix or session), tick **Compare with another session** and choose **Season 2**, **Grand Prix 2** and **Session 2**; sections that depend on the session then show one tab per session.
 2. **Click ⬇️ Load Session(s)**: The first load of a session downloads it from the free OpenF1 / MultiViewer / Jolpica-F1 APIs (or F1 live timing when F1TV credentials are configured); expect roughly 10–60 seconds, since OpenF1 requests are paced at 0.36 s. Subsequent loads are instantaneous from the local disk cache.
@@ -235,7 +235,7 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 23. **Speed Trap & Intermediate Velocity Radar Breakdown**: Inspect the 4-axis polar radar comparing speeds across ST, I1, I2, and FL, benchmark constructor and power unit aerodynamic efficiency, and review the classified speed trap table.
 24. **Intra-Team Teammate Battle & Qualifying Delta Matrix**: Toggle between Qualifying Lap Delta and Race Pace Delta to review diverging teammate gap bars, sector dominance tallies, and classified matrix tables.
 25. **Multi-Driver Grid Analysis & Heatmaps**: Select 3 to 20 drivers across the field to render colour-coded heatmaps for Sector Split Deltas, Lap-by-Lap Pace, and Top Speed.
-26. **Track Maps, Corner Analysis & Animated Race Replay**: Switch between speed heat-maps, AWS-style mini-sector dominance maps, driver input pedal traces, 4-subplot corner analysis, or run the multi-car animated race replay.
+26. **Track Maps, Corner Analysis, Animated Race Replay & 👻 Ghost Lap Animation**: Switch between speed heat-maps, AWS-style mini-sector dominance maps, driver input pedal traces, 4-subplot corner analysis, or run the multi-car animated race replay. In Compare Mode (Driver Compare or same-circuit Session Compare), click **🎬 Build Ghost Lap Animation** directly below Track Map to race both selected laps on a shared clock with a live gap, speed and gear HUD, `1×`–`8×` playback speed, and a scrubber.
 27. **Brag Video**: Below the Battle & DRS Train Detector, choose a highlight mode, aspect ratio, resolution, frame rate and playback speed, then click **Generate Brag Video**. Preview it, download it, and open **Latent Space Manifold inspector** for the 3D PCA trajectory.
 28. **Clean Air vs Dirty Air Impact**: In Race and Sprint sessions, review the traffic section for your selected driver(s): Clean Air %, Time Lost in Traffic, Dirty Air Deficit, Overtaking Success rate and the zone-coloured pace chart.
 29. **🏁 Official Overtake Map & Corner Hotspots**: In Race and Sprint sessions, below Clean Air vs Dirty Air. Each dot is an on-track pass, coloured by the driver who made it; hover for who was passed, the lap and the corner. Filter by driver and lap range, read the busiest corners on the right, and the per-driver table below. Pit-stop swaps and retiring cars are not counted as passes. Open **ℹ️ How to read this** for what counts as a pass and why dots cluster near timing loops.
@@ -265,15 +265,16 @@ fastf1_pitwall/
 │   │                           # official overtake classification & corner matching, battle & DRS train detection
 │   │                           # from OpenF1 intervals (lap-end gap fallback), Safety Car / VSC / red flag periods,
 │   │                           # stops under them & restart gains, championship contention, clinch
-│   │                           # scenarios & points progression (Jolpica-F1), and multi-format exporters
+│   │                           # scenarios & points progression (Jolpica-F1), Ghost Lap time alignment (#216),
+│   │                           # and multi-format exporters
 │   ├── charts/
 │   │   ├── plotly.py           # Interactive Plotly figures (History, stints, strategy timelines, compound deg curves,
 │   │   │                       # maps, replays, corners, braking, traction exits, track evolution, gears, DNA & speed radars,
 │   │   │                       # corner geometry, micro-sector streamgraphs, standing-start launch telemetry, teammate matrix,
 │   │   │                       # pit loss, weekend progression, dirty air, latent space, team radio timeline,
 │   │   │                       # overtake map & corner hotspot bars, battle Gantt, DRS trains per lap,
-│   │   │                       # time-within-1 s bars, battle windows for Lap Time History, Safety Car position slope chart
-│   │   │                       # & championship points by round)
+│   │   │                       # time-within-1 s bars, battle windows for Lap Time History, Safety Car position slope chart,
+│   │   │                       # Ghost Lap Head-to-Head animation (#216) & championship points by round)
 │   │   ├── matplotlib.py       # Static Matplotlib telemetry charts & dynamic channel filtering (lazy-imported)
 │   │   └── video.py            # Pillow brag-video frame renderer + MP4 / GIF encoding (lazy-imported)
 │   └── ui/
@@ -282,7 +283,7 @@ fastf1_pitwall/
 │                               # corner geometry, micro-sector delta, standing-start launch leaderboard, team radio players,
 │                               # overtake map & tally, battle & DRS train section, teammate matrix, pit loss breakdown,
 │                               # weekend progression, dirty air, brag video, Safety Car & VSC impact,
-│                               # championship & title scenarios,
+│                               # Ghost Lap Head-to-Head section (#216), championship & title scenarios,
 │                               # traction & export panels
 ├── tests/                      # Automated Pytest suite (360 tests across 38 dedicated modules)
 │   ├── conftest.py                     # Shared fixtures: mock Race / Qualifying / Practice results and laps tables
