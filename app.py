@@ -606,8 +606,9 @@ if live_mode:
 # assume `sess` is a loaded session.
 if sess is None:
     # Back link, then a welcome card with six feature tiles: the original four
-    # (telemetry, laps, head-to-head, weather) plus the race-story sections added
-    # in #211-#213 (team radio, overtake map, battles & DRS trains)
+    # (telemetry, laps, head-to-head, weather + SC/VSC impact #215) plus the
+    # race-story and title-scenario sections (#211-#214: team radio, overtakes,
+    # battles & DRS trains, championship scenarios)
     st.markdown(
         "<a href='http://rohanparekh.uk' target='_top' class='back-home-link main-back-home'>"
         "<span>👈</span>"
