@@ -53,7 +53,8 @@ Render flow
                             telemetry cache (``sess_key2 or sess_key`` fallback, #209)
                             + constructor accent re-theming.
  8. Driver analysis         summaries, stats, lap history (optional battle
-                            windows, #213), fuel-adjusted pace,
+                            windows, #213), fuel-adjusted pace, track map fragment
+                            (#217), ghost lap animation fragment (#216),
                             stints, pit stops, undercut simulator, pit transit loss
                             (#153), fuel-decoupled tyre deg & cliff matrix (#151),
                             strategy simulator (#196), consistency, weather (#210),
@@ -73,8 +74,7 @@ Render flow
                             gap to leader (#206), race control fragment (#118),
                             Safety Car & VSC strategy impact fragment (#215),
                             team radio fragment (#211),
-                            race position (#207), track map fragment (#203),
-                            ghost lap animation fragment (#216),
+                            race position (#207),
                             championship standings & official classification, and
                             championship progression & title scenarios fragment (#214).
 11. PDF export & footer     sidebar debrief PDF exporter bundling ``_export_figs``.
@@ -1053,6 +1053,67 @@ else:
                 _hl_colours = [colour1] + ([colour2] if compare and driver2 else [])
                 _render_fuel_sim_leaderboard(_sim_df, _hl_drivers, _hl_colours, _fmt_driver1)
 
+# ── Track Map ─────────────────────────────────────────────────────────────────
+# CHANGE (#217): Relocated from Stage 10 up to Stage 8 right after the opening
+# pace charts (Lap Time History & Fuel-Adjusted Pace) so users get immediate
+# circuit context near the top of the page. ensure_session_telemetry() already
+# ran in Stage 7, and render_maps_block() degrades gracefully when GPS is absent.
+# CHANGE (#203): Isolate Track Map tabs, corner selectors & race replay inside
+# @st.fragment so map interactions never rerun the full 35-section page.
+@st.fragment
+def _frag_track_map():
+    """Fragment wrapper for render_maps_block (#4, #6, #78, #80, #136, #155, #203, #217).
+
+    Delegates the 5-tab circuit map suite (Speed / 25-Mini-Sector Dominance Map,
+    Driver Pedal Inputs Map, Animated Race Replay, 4-Subplot Corner Analysis, and
+    Corner Exit Traction) to render_maps_block(). Passes distinct key_suffix
+    values ('sess1', 'sess2', 'single') so Plotly chart IDs never collide (#208).
+    """
+    st.markdown("<div class='section-title'>Track Map</div>", unsafe_allow_html=True)
+    if sess2 is not None:
+        session_map_tabs = st.tabs([f"Session 1 ({year1})", f"Session 2 ({year2})"])
+        with session_map_tabs[0]:
+            render_maps_block(sess, sess_key, driver1, colour1, lap1, "sess1", fmt_func=_fmt_driver1)
+        with session_map_tabs[1]:
+            render_maps_block(sess2, sess_key2, driver2, colour2, lap2, "sess2", fmt_func=_fmt_driver2)
+    else:
+        render_maps_block(sess, sess_key, driver1, colour1, lap1, "single",
+                          other_driver=(driver2 if compare else None),
+                          other_colour=(colour2 if compare else None),
+                          other_lap=(lap2 if compare else None),
+                          fmt_func=_fmt_driver1)
+
+_frag_track_map()
+
+
+# ── Ghost Lap Head-to-Head Animation (Issue #216) ─────────────────────────────
+# Races the two selected laps against each other on the circuit outline with a
+# live gap, speed and gear HUD. Kept directly below Track Map (#217); works for
+# Driver Compare and Session Compare on the same circuit, built on button press.
+@st.fragment
+def _frag_ghost_lap():
+    """Fragment wrapper for _render_ghost_lap_section (#216).
+
+    Shown whenever Compare Mode is active with two laps selected. Checks that both
+    sessions share the same circuit (Grand Prix event name) in Session Compare mode,
+    and isolates button clicks and playback-speed changes from the rest of the page.
+    """
+    if not (compare and driver2 and lap1 is not None and lap2 is not None):
+        return
+    st.markdown("<div class='section-title'>👻 Ghost Lap Head-to-Head Animation</div>", unsafe_allow_html=True)
+    # Same-circuit check matches Corner Geometry (#198) and Micro-Sector (#199)
+    try:
+        _same_circuit_gl = sess2 is None or sess2.event["EventName"] == sess.event["EventName"]
+    except Exception:
+        _same_circuit_gl = False
+    _render_ghost_lap_section(
+        sess_key, sess_key2, lap1, lap2, driver1, driver2, colour1, colour2,
+        same_circuit=_same_circuit_gl, fmt_func1=_fmt_driver1, fmt_func2=_fmt_driver2,
+        key_suffix="sesscmp" if sess2 is not None else "single",
+    )
+
+_frag_ghost_lap()
+
 # ── Tyre Stint Timeline ───────────────────────────────────────────────────────
 # Compound and length of each stint per driver.
 st.markdown("<div class='section-title'>Tyre Stint Timeline</div>", unsafe_allow_html=True)
@@ -2013,64 +2074,6 @@ else:
         _export_figs["Position History"] = _pos_fig
 # Position History is the last figure registered in _export_figs, so the sidebar
 # PDF export button is rendered after this section (at the end of Stage 11).
-
-# ── Track Map ─────────────────────────────────────────────────────────────────
-# CHANGE (#203): Isolate Track Map tabs, corner selectors & race replay inside
-# @st.fragment so map interactions never rerun the full 35-section page.
-@st.fragment
-def _frag_track_map():
-    """Fragment wrapper for render_maps_block (#4, #6, #78, #80, #136, #155, #203).
-
-    Delegates the 5-tab circuit map suite (Speed / 25-Mini-Sector Dominance Map,
-    Driver Pedal Inputs Map, Animated Race Replay, 4-Subplot Corner Analysis, and
-    Corner Exit Traction) to render_maps_block(). Passes distinct key_suffix
-    values ('sess1', 'sess2', 'single') so Plotly chart IDs never collide (#208).
-    """
-    st.markdown("<div class='section-title'>Track Map</div>", unsafe_allow_html=True)
-    if sess2 is not None:
-        session_map_tabs = st.tabs([f"Session 1 ({year1})", f"Session 2 ({year2})"])
-        with session_map_tabs[0]:
-            render_maps_block(sess, sess_key, driver1, colour1, lap1, "sess1", fmt_func=_fmt_driver1)
-        with session_map_tabs[1]:
-            render_maps_block(sess2, sess_key2, driver2, colour2, lap2, "sess2", fmt_func=_fmt_driver2)
-    else:
-        render_maps_block(sess, sess_key, driver1, colour1, lap1, "single",
-                          other_driver=(driver2 if compare else None),
-                          other_colour=(colour2 if compare else None),
-                          other_lap=(lap2 if compare else None),
-                          fmt_func=_fmt_driver1)
-
-_frag_track_map()
-
-
-# ── Ghost Lap Head-to-Head Animation (Issue #216) ─────────────────────────────
-# Races the two selected laps against each other on the circuit outline with a
-# live gap, speed and gear HUD. Works for Driver Compare and Session Compare on
-# the same circuit; built only on button press and cached inside its fragment.
-@st.fragment
-def _frag_ghost_lap():
-    """Fragment wrapper for _render_ghost_lap_section (#216).
-
-    Shown whenever Compare Mode is active with two laps selected. Checks that both
-    sessions share the same circuit (Grand Prix event name) in Session Compare mode,
-    and isolates button clicks and playback-speed changes from the rest of the page.
-    """
-    if not (compare and driver2 and lap1 is not None and lap2 is not None):
-        return
-    st.markdown("<div class='section-title'>👻 Ghost Lap Head-to-Head Animation</div>", unsafe_allow_html=True)
-    # Same-circuit check matches Corner Geometry (#198) and Micro-Sector (#199)
-    try:
-        _same_circuit_gl = sess2 is None or sess2.event["EventName"] == sess.event["EventName"]
-    except Exception:
-        _same_circuit_gl = False
-    _render_ghost_lap_section(
-        sess_key, sess_key2, lap1, lap2, driver1, driver2, colour1, colour2,
-        same_circuit=_same_circuit_gl, fmt_func1=_fmt_driver1, fmt_func2=_fmt_driver2,
-        key_suffix="sesscmp" if sess2 is not None else "single",
-    )
-
-_frag_ghost_lap()
-
 
 # ── Championship Standings & Classification ───────────────────────────────────
 # Constructors' standings up to this round and the official session
