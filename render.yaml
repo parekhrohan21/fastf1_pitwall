@@ -1,0 +1,16 @@
+# Render Blueprint: hosts the Docker image as a public web app (issue #223).
+# https://dashboard.render.com/blueprints -> New Blueprint Instance -> pick this repository.
+#
+# This plan is PAID. One loaded race takes about 650 MB of memory, so the free 512 MB
+# plan runs out. For free hosting use Streamlit Community Cloud (see README).
+services:
+  - type: web
+    name: pitwall
+    runtime: docker
+    plan: standard            # 2 GB memory
+    healthCheckPath: /_stcore/health
+    autoDeployTrigger: checksPass   # deploy a push to main only after its CI checks pass
+    disk:
+      name: fastf1-cache
+      mountPath: /app/cache   # keeps downloaded sessions across deploys
+      sizeGB: 5
