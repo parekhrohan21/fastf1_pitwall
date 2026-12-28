@@ -1,0 +1,14 @@
+# Settings shared by every way of running Pit Wall (local, Docker, cloud host). See issue #223.
+# Secrets never go here: they belong in .streamlit/secrets.toml (gitignored) or the host's settings.
+
+[server]
+enableStaticServing = true      # serves ./static at app/static/ (PWA manifest and icons)
+
+[client]
+toolbarMode = "viewer"          # hides the Deploy button and developer menu from visitors
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "dark"                   # the app draws its own light mode; without this, phones set to light mode get white inputs on the dark page
