@@ -33,7 +33,9 @@ RUN mkdir -p /app/cache
 
 EXPOSE 8501
 
-CMD ["streamlit", "run", "app.py", \
-     "--server.port=8501", \
-     "--server.address=0.0.0.0", \
-     "--server.headless=true"]
+# Cloud hosts choose the port and pass it in $PORT; 8501 is the default everywhere else
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+    CMD python -c "import os, urllib.request as u; u.urlopen('http://127.0.0.1:' + os.environ.get('PORT', '8501') + '/_stcore/health', timeout=4)"
+
+# `exec` lets Streamlit receive the stop signal directly, so the container shuts down cleanly
+CMD ["sh", "-c", "exec streamlit run app.py --server.port=${PORT:-8501} --server.address=0.0.0.0 --server.headless=true"]
