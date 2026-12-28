@@ -150,7 +150,8 @@ def inject_styles(primary_colour="#FF8700"):
                     if (!btn || !btn.textContent.includes("Load Session") || win.innerWidth > 768) return;
                     win.setTimeout(() => {
                         const close = parentDoc.querySelector('[data-testid="stSidebarCollapseButton"] button');
-                        if (close) close.click();
+                        const open = parentDoc.querySelector('[data-testid="stSidebar"][aria-expanded="true"]');
+                        if (open && close) close.click();
                     }, 300);   // after Streamlit has handled the tap
                 };
                 parentDoc.addEventListener("click", win.__pitwallLoadTap);
