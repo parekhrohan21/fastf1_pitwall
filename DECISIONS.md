@@ -71,6 +71,8 @@ sequence; the mapping is given in each record where one exists.
 | [039](#adr-039--battles-and-drs-trains-from-interval-samples-on-green-flag-laps) | Battles and DRS trains from interval samples on green-flag laps | #213 |
 | [040](#adr-040--title-scenarios-from-official-standings-progression-from-season-results) | Title scenarios from official standings, progression from season results | #214 |
 | [041](#adr-041--safety-car-impact-measured-against-cars-on-the-same-part-of-the-track) | Safety Car impact measured against cars on the same part of the track | #215 |
+| [042](#adr-042--ghost-lap-head-to-head-circuit-animation-216) | Ghost Lap head-to-head circuit animation | #216 |
+| [043](#adr-043--one-hosted-server-with-a-thin-android-shell) | One hosted server with a thin Android shell | #223 |
 
 ---
 
@@ -819,3 +821,24 @@ plus out-lap sector deltas $S_1, S_2, S_3$ against clean sector baselines. A sta
 **Decision.** Reuse `_monotone_trace` and `_sector_distances` from Micro-Sector (`#199`) inside `_build_ghost_lap_data` (`src/data/loader.py`) to anchor both laps to `[0, dur_i]` and align Driver 2's distance piecewise at both drivers' sector lines. Sample both cars onto a shared clock `t_grid` (`GHOST_LAP_STEP_S = 0.5 s`, capped at `GHOST_LAP_MAX_FRAMES = 300`), clamping each car at its own finish time so the faster car rests cleanly at the line. Compute running gap at frame `t` as `t2(dist1(t)) - min(t, dur1)`, guaranteeing `gap_s[0] == 0.0`, positive = Driver 1 ahead, and `gap_s[-1] == dur2 - dur1` (exact official lap time difference). In `build_ghost_lap_fig` (`src/charts/plotly.py`), draw the thinned static circuit outline (`GHOST_TRACK_MAX_PTS = 400`) once in trace 0 and update only traces `[2, 3]` (the two cars) plus a live top HUD annotation per `go.Frame`, with Play/Pause duration scaled by `1×`–`8×`. Render on demand inside a dedicated `@st.fragment` (`_frag_ghost_lap`, `_render_ghost_lap_section`) only after clicking **🎬 Build Ghost Lap Animation**, caching both aligned arrays and figures in `st.session_state`.
 
 **Consequences & guardrails.** Works identically for Driver Compare and same-circuit Session Compare; cleanly refuses cross-circuit comparisons. Merged X/Y + car telemetry (`_get_telemetry_for_map`) is fetched only when the user clicks Build, keeping cold/initial renders unaffected. Synthetic corner-interpolated traces are flagged with a caption. Verified by 7 unit tests in `tests/test_ghost_lap.py` (360 tests across 38 modules).
+
+## ADR-043 — One hosted server with a thin Android shell
+
+**Issue / PR:** #223 · `AGENT.md` Decision #61 · `android/`, `static/`, `.streamlit/config.toml`, `render.yaml`
+
+**Context.** Pit Wall only ran on a developer's machine. The goal was a web app and an Android APK. The app is Python (FastF1, pandas, Streamlit) and one loaded race takes about 650 MB of memory on the server.
+
+**Decision.**
+1. *One server*: the Streamlit app is hosted once. Browsers and the Android app both open it, so there is one copy of the analysis code.
+2. *Web app*: the manifest and icons are files in `static/`, linked from the page with addresses relative to it. This replaced about 350 KB of icon data embedded in the page, and two shortcuts that did nothing.
+3. *Android app*: one activity around a WebView, in plain Java with no libraries. It adds downloads, full screen, back, rotation without a reload, and a retry screen.
+4. *Server address*: built in, or typed on first launch, so the app also works with a computer on the same Wi-Fi. Android's network security config cannot say "private addresses only", so it allows `http` and `ServerAddress.java` refuses it for every other host.
+5. *Navigation*: only the server's own pages open in the app, plus `share.streamlit.io` for servers on `streamlit.app`, which redirect first-time visitors through it.
+
+**Alternatives & trade-offs.**
+- *Python inside the APK*: pandas, pyarrow and curl-cffi would have to be built for Android, and phones would struggle with the memory.
+- *A Trusted Web Activity*: needs a fixed public domain with a verification file, which Streamlit Community Cloud cannot serve, and cannot reach a local server.
+- *A native rewrite*: two copies of every chart and calculation.
+- *Capacitor or Cordova*: adds a JavaScript toolchain for about 300 lines of Java.
+
+**Consequences & guardrails.** The Android app needs a connection to the server. The release APK is about 70 KB. Checked on an Android 16 emulator: loading a race, downloading a CSV, rotation, back, full screen, an external link, a stopped server and retry. Not checked: a real phone, or a server on Community Cloud. `tests/test_web_app.py` (6 tests) and `ServerAddressTest.java` (6 tests); CI also starts the Docker image on a host-supplied port.
