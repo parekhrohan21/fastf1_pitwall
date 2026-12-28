@@ -57,7 +57,7 @@ docker run --rm -p 8501:8501 \
   fastf1_pitwall
 ```
 
-Open **http://localhost:8501** in your browser. Mounting `./cache` preserves downloaded telemetry across container restarts, preventing redundant network requests.
+Open **http://localhost:8501** in your browser. Mounting `./cache` preserves downloaded telemetry across container restarts, preventing redundant network requests. The container listens on `$PORT` when the host sets one (8501 otherwise) and reports its health at `/_stcore/health`.
 
 ---
 
@@ -67,14 +67,49 @@ Click **Code → Codespaces → Create codespace on main** on GitHub. The pre-co
 
 ---
 
-### 4. Install as a Mobile App (PWA)
+### 4. Host It as a Web App
 
-Host the dashboard on Streamlit Community Cloud or any cloud VM to install it as a standalone Progressive Web App (PWA) on your mobile device:
+Pit Wall needs a running Python server. Host it once and it opens in any browser, installs from the browser, and serves the Android app.
 
-- **iOS Safari**: Tap the **Share** icon → scroll down and tap **Add to Home Screen**.
-- **Android Chrome**: Tap the **Triple Dot (⋮)** menu → tap **Add to Home screen** (or **Install app**).
+**Streamlit Community Cloud (free)**
+1. Sign in at [share.streamlit.io](https://share.streamlit.io) with GitHub and click **Create app**.
+2. Choose this repository, branch `main`, main file `app.py`, and Python 3.11 under **Advanced settings**.
+3. Click **Deploy**. Every push to `main` updates the app. An app nobody has used for a while goes to sleep and takes a minute to wake.
 
-The dashboard launches in standalone app display mode with a custom 🏎 Pit Wall icon and responsive mobile-optimized layouts.
+**Render (paid)**: create a Blueprint from [render.yaml](render.yaml). It runs the Docker image with 2 GB of memory and keeps the session cache between deploys. The free plan is too small: one loaded race takes about 650 MB.
+
+**Any other Docker host**: use the [Dockerfile](Dockerfile), give it at least 2 GB of memory, and mount a volume at `/app/cache`.
+
+**Install from the browser**
+- **iPhone (Safari)**: **Share** → **Add to Home Screen**.
+- **Android (Chrome)**: **⋮** → **Add to Home screen** or **Install app**.
+
+---
+
+### 5. Android App (APK)
+
+A small native app ([android/](android)) that opens your Pit Wall server full screen, with file downloads, full-screen charts and video, and a retry screen when the server cannot be reached. It needs Android 10 or later. The analysis runs on the server, so it does not work offline.
+
+**Get the APK**
+- **From GitHub**: open the latest [Build Android App](https://github.com/parekhrohan21/fastf1_pitwall/actions/workflows/android.yml) run and download **pitwall-test-apk** (you need to be signed in).
+- **Build it**: with Java 21 and the Android SDK installed, run `cd android && ./gradlew assembleDebug`. The APK is `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+Copy it to the phone, open it, and allow installing from that source.
+
+**Connect**: on first launch, enter the server address. To change it later, long-press the app icon and choose **Change server**.
+- Hosted: `https://your-app.streamlit.app`
+- Your own computer: run `streamlit run app.py` and enter its address on the Wi-Fi, such as `192.168.1.20:8501` (macOS: `ipconfig getifaddr en0`). Plain `http` is accepted only for local network addresses.
+
+To build the address in, use `./gradlew assembleDebug -Ppitwall.url=https://your-app.streamlit.app`, or set a `PITWALL_URL` variable under the repository's **Settings → Secrets and variables → Actions → Variables**.
+
+**Signed releases**: test APKs from GitHub are signed with a different key each time, so uninstall the old one before installing a new one. For APKs that update in place, create one signing key and keep it safe, because a lost key cannot be replaced:
+
+```bash
+keytool -genkeypair -v -keystore pitwall.keystore -alias pitwall -keyalg RSA -keysize 4096 -validity 10000
+base64 -i pitwall.keystore | pbcopy      # macOS: copies the value for ANDROID_KEYSTORE_BASE64
+```
+
+Add the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Raise `versionCode` and `versionName` in `android/app/build.gradle`, then push a tag such as `android-v1.0.0`. The signed APK is attached to a GitHub release.
 
 ---
 
@@ -108,7 +143,7 @@ The application is built on a modern, high-performance telemetry analytics stack
 | **`fpdf2`** & **`Pillow`** | `≥ 2.7.5` / `≥ 10.0.0` | Broadcast-quality Post-Race Debrief PDF generation engine with high-DPI figure captures. |
 | **`kaleido`** | `≥ 0.2.1` | Static image rendering engine for Plotly figures during report compilation. |
 | **`imageio`** & **`imageio-ffmpeg`** | `≥ 2.34.0` / `≥ 0.5.1` | H.264 MP4 encoding for the Brag Video (optional: without them the clip falls back to an animated GIF built with Pillow). |
-| **`pytest`** & **`pytest-mock`** | `≥ 8.0.0` / `≥ 3.12.0` | Automated test suite execution (**363 unit/integration tests across 39 dedicated modules**). |
+| **`pytest`** & **`pytest-mock`** | `≥ 8.0.0` / `≥ 3.12.0` | Automated test suite execution (**369 unit/integration tests across 40 dedicated modules**). |
 
 > [!IMPORTANT]
 > **Streamlit Version Warning**: The dashboard strictly utilizes Streamlit's modern `width='stretch'` / `width='content'` parameterization. Running on older Streamlit versions (< 1.44.0) will cause deprecation warnings or layout rendering errors. Always use the pinned dependencies in `requirements.txt`.
@@ -200,7 +235,7 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 - **Dynamic Constructor Theming & Light/Dark Mode** ([Issue #112](https://github.com/parekhrohan21/fastf1_pitwall/issues/112), Commits `dbe8b59`, `a669c45`, `32160d7`): Automatically recolours cards, banners, and charts to match team liveries, with an instant toggle between midnight dark mode and light mode and full light-mode contrast overrides for BaseWeb selectboxes, virtualised dropdown popovers, checkboxes, toggles, and expanders.
 - **Connection Diagnostics & Anti-Bot Bypass** ([Issue #100](https://github.com/parekhrohan21/fastf1_pitwall/issues/100), [Issue #105](https://github.com/parekhrohan21/fastf1_pitwall/issues/105), Commit `abc2b87`): TLS impersonation (`curl_cffi`) and sidebar diagnostics to bypass CloudFront/Cloudflare 403 blocks. Displays the active data source in the sidebar diagnostics panel and probes both free APIs and upstream servers (`livetiming_rejects_requests`).
 - **Modular Architecture, Plain-Language Commentary & ADRs** ([Issue #82](https://github.com/parekhrohan21/fastf1_pitwall/issues/82), [Issue #164](https://github.com/parekhrohan21/fastf1_pitwall/issues/164), [Issue #172](https://github.com/parekhrohan21/fastf1_pitwall/issues/172), [Issue #177](https://github.com/parekhrohan21/fastf1_pitwall/issues/177)): Refactored into clean `src/` modules (`src/data/`, `src/charts/`, `src/ui/`), purged duplicate code from `app.py`, documented **42 Architecture Decision Records** in [DECISIONS.md](DECISIONS.md), and added a complete imported-function reference index, `@st.fragment` docstrings, and plain-language commentary across `app.py`'s 11-stage render pipeline, chart builders, and UI components.
-- **Automated Pytest Test Suite** ([Issue #83](https://github.com/parekhrohan21/fastf1_pitwall/issues/83)): Comprehensive test coverage with **363 automated pytest unit and integration tests** across 39 dedicated modules.
+- **Automated Pytest Test Suite** ([Issue #83](https://github.com/parekhrohan21/fastf1_pitwall/issues/83)): Comprehensive test coverage with **369 automated pytest unit and integration tests** across 40 dedicated modules.
 
 ---
 
@@ -278,14 +313,14 @@ fastf1_pitwall/
 │   │   ├── matplotlib.py       # Static Matplotlib telemetry charts & dynamic channel filtering (lazy-imported)
 │   │   └── video.py            # Pillow brag-video frame renderer + MP4 / GIF encoding (lazy-imported)
 │   └── ui/
-│       ├── styles.py           # CSS design system, team/compound constants, PWA manifest & dark/light toggler
+│       ├── styles.py           # CSS design system, team/compound constants, PWA manifest links & dark/light toggler
 │       └── components.py       # Reusable UI sections, KPI metric cards, map tabs, strategy simulator, driving style DNA,
 │                               # corner geometry, micro-sector delta, standing-start launch leaderboard, team radio players,
 │                               # overtake map & tally, battle & DRS train section, teammate matrix, pit loss breakdown,
 │                               # weekend progression, dirty air, brag video, Safety Car & VSC impact,
 │                               # Ghost Lap Head-to-Head section (#216), championship & title scenarios,
 │                               # traction & export panels
-├── tests/                      # Automated Pytest suite (363 tests across 39 dedicated modules)
+├── tests/                      # Automated Pytest suite (369 tests across 40 dedicated modules)
 │   ├── conftest.py                     # Shared fixtures: mock Race / Qualifying / Practice results and laps tables
 │   ├── test_track_map_layout_217.py    # Track Map & Ghost Lap top-of-page layout order, fragment keys & fallback (#217)
 │   ├── test_ghost_lap.py               # Ghost Lap time alignment, sector-knot gap match, frame cap & Plotly animation (#216)
@@ -297,6 +332,7 @@ fastf1_pitwall/
 │   ├── test_championship.py            # Points tables, contention & ties, clinch scenarios, baseline by session, progression
 │   ├── test_openf1_session_match.py    # Race / Sprint / Qualifying resolve to the right OpenF1 session
 │   ├── test_session_compare_keys.py    # Widget keys never clash with stored session state
+│   ├── test_web_app.py                 # Web app manifest & icons, Streamlit hosting config, Docker port & health check
 │   ├── test_sc_impact.py               # SC/VSC/red windows, stops under them vs green stops, pits/track gains, slope chart
 │   ├── test_race_control_classify.py   # Race control lap column, VSC vs Safety Car messages, stewards' investigations
 │   ├── test_battles.py                 # Battle start/end & outcomes, DRS train chaining, neutral windows on synthetic gaps
@@ -326,11 +362,15 @@ fastf1_pitwall/
 │   ├── test_grid_heatmap.py            # Multi-driver heatmap matrix data wrangling
 │   ├── test_live_timing.py             # SignalR live timing stream recorder
 │   └── test_data_wrangling.py          # Session lap filtering & summary statistics
-├── .github/workflows/test.yml  # GitHub Actions CI workflow running pytest on every push / PR to main
+├── .github/workflows/          # GitHub Actions: test.yml (pytest), docker.yml (image starts and is healthy),
+│                               # android.yml (Android tests, lint, APK, signed releases)
 ├── .devcontainer/              # GitHub Codespaces & VS Code Dev Container definitions
 │   └── devcontainer.json
 ├── requirements.txt            # Pinned Python package dependencies
-├── icon-192.png / icon-512.png # PWA home-screen icons referenced by the web app manifest
+├── static/                     # Web app manifest and home-screen icons, served at app/static/
+├── .streamlit/config.toml      # Streamlit settings shared by local, Docker and cloud runs (no secrets)
+├── android/                    # Android app: native shell for the Pit Wall server (plain Java, Gradle)
+├── render.yaml                 # Render Blueprint for hosting the Docker image
 ├── cache/                      # FastF1 disk cache (gitignored, never commit)
 ├── Dockerfile                  # Containerisation definition with inline build and execution comments
 ├── .dockerignore               # Docker build context exclusions
@@ -338,7 +378,7 @@ fastf1_pitwall/
 ├── README.md                   # User documentation, feature guide & architecture index
 ├── AGENT.md                    # AI developer guidelines, architectural decisions & review checklist
 ├── DOCS.md                     # Comprehensive technical developer manual & pipeline architecture
-└── DECISIONS.md                # 42 Architecture Decision Records (ADR-001–ADR-042): rationale, maths & rejected alternatives
+└── DECISIONS.md                # 43 Architecture Decision Records (ADR-001–ADR-043): rationale, maths & rejected alternatives
 ```
 
 ---
@@ -386,7 +426,7 @@ Before staging or committing any code, always run the pytest automated test suit
 ```bash
 python3.11 -m pytest tests/
 ```
-All **363 unit and integration tests** across 39 test modules must pass cleanly.
+All **369 unit and integration tests** across 40 test modules must pass cleanly.
 
 Then run a python syntax compilation check across all source modules:
 ```bash
@@ -443,6 +483,7 @@ git fetch -p
 | **Overtake Map shows no passes, or dots bunch up in a few places** | OpenF1 publishes overtakes for Races and Sprints from 2023 only, and the feed can return HTTP 401 during a live session. Passes are logged when cars cross a timing loop, so they cluster at the loops ([#212](https://github.com/parekhrohan21/fastf1_pitwall/issues/212)). Sessions from the free OpenF1 source have no GPS here, so positions are estimated from lap timing. | Expected. Try a 2023+ race. A hotspot is the corner nearest the loop that logged the pass; estimated positions are usually within about 50 m, more in wet or Safety Car laps. |
 | **Battle & DRS Train Detector looks different on old races, or shows no battles late in a race** | OpenF1 `intervals` exist from 2023; older races fall back to the gap at each lap's finish line, which sees one moment per lap ([#213](https://github.com/parekhrohan21/fastf1_pitwall/issues/213)). Lap 1, Safety Car, VSC and red flag laps and pit stops are left out, so a race that ends behind the Safety Car has no battles at the end. | Expected. The caption under the section names the data source. A battle needs at least half of a lap's samples within 1.0 s on 2 laps in a row. |
 | **Safety Car & VSC Impact shows no periods, or a stop has no time lost** | Periods come from race control messages and restarts from the leader's lap start times, so a session without either shows none. A stop needs at least two other cars on a clean lap within 60 s of it to estimate its normal lap time, and red flag stops get no time-lost figure ([#215](https://github.com/parekhrohan21/fastf1_pitwall/issues/215)). | Expected. Laps behind the Safety Car are slow, so the comparison uses cars on the same part of the track, not the same lap number. If the race finished behind the Safety Car, the "one lap after" column shows the finish. |
+| **Android app says "Cannot reach Pit Wall"** | The server is asleep, not running, or on another network ([#223](https://github.com/parekhrohan21/fastf1_pitwall/issues/223)). | Hosted: wait a minute and tap **Try again**. On your own computer: check `streamlit run app.py` is running, the phone is on the same Wi-Fi, and the firewall allows Python. If the address is wrong, tap **Change server**. |
 | **Championship section says the standings service is limiting requests** | Jolpica-F1 allows a limited number of requests per minute ([#214](https://github.com/parekhrohan21/fastf1_pitwall/issues/214)). | Wait a minute and load again. Finished seasons are kept on disk, so a second try continues from what was already downloaded. |
 | **Corner Geometry rows marked ⚠ low confidence** | Car position is sampled at ~4 Hz (~20 m apart at top speed), so very fast direction changes (e.g. Jeddah T7–T8) cannot be resolved; their radius would imply more than 6.5 g. | Treat those rows as indicative only. Apex-to-marker offsets are most meaningful when compared between drivers or laps, and the lateral gap between two lines is a relative comparison only (track edges are not available). |
 | **2018–2022 Weather Correlation shows driver pace without a temperature line** | Historical 2018–2022 sessions loaded via Jolpica-F1 do not include track temperature or rainfall sensor feeds (`TrackTemp` is empty). | Expected for pre-2023 zero-auth sessions ([#210](https://github.com/parekhrohan21/fastf1_pitwall/issues/210)). `build_weather_correlation_fig` still plots driver lap-pace traces and displays an informational banner explaining why the temperature curve is omitted. |
@@ -464,6 +505,7 @@ Planned layout/UX improvements and new analytical features (backed by data the a
 
 | Issue | Title | Category | Scope & Planned Capability | Status |
 |:---:|---|---|---|:---:|
+| **[#223](https://github.com/parekhrohan21/fastf1_pitwall/issues/223)** | `feat: Pit Wall as a hosted, installable web app and an Android app (APK)` | Platform & Mobile | Built: served web app manifest, hosting config, phone layout fixes, the Android app and its CI build (ADR-043). Remaining: put the server online and publish the first signed APK. | In progress |
 | **[#222](https://github.com/parekhrohan21/fastf1_pitwall/issues/222)** | `perf: ultra-light on-demand data & cache loader for 2D/3D Race Replays (load only required fields)` | Performance & Caching | Need-to-know replay data loader fetching only `SessionTime`, `X`, `Y`, `Z` and selected drivers/windows, compact `float32` binary/columnar replay cache under `./cache/replay_cache/`, zero-duplication animation frames, and bounded `st.session_state` memory. | Open |
 | **[#221](https://github.com/parekhrohan21/fastf1_pitwall/issues/221)** | `feat: multi-perspective driver camera views for interactive Race Replay (Overhead, Chase, Battle, Sector)` | Telemetry & Visualisation | Switchable camera views (*Circuit Overview*, *Driver Chase / Follow-Cam*, *Head-to-Head Battle Cam*, *Corner / Sector Focus*) with playback speed controls inside `_frag_track_map`. | Open |
 | **[#220](https://github.com/parekhrohan21/fastf1_pitwall/issues/220)** | `enhancement: slick modern broadcast-grade UI polish, typography & compact telemetry controls` | UX & Visual Design | Broadcast-style dark/light polish, tabular-nums typography, sleek HUD cards, compact replay toolbars above the fold, and mobile polish without heavy frontend dependencies. | Open |
