@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One of web_holder, setup and error is visible at a time; loading sits on top of web_holder -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background">
+
+    <FrameLayout
+        android:id="@+id/web_holder"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <ProgressBar
+        android:id="@+id/loading"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:visibility="gone" />
+
+    <ScrollView
+        android:id="@+id/setup"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:visibility="gone">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:padding="28dp">
+            <TextView
+                style="@style/PitWall.Title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/setup_title" />
+            <TextView
+                style="@style/PitWall.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/setup_help" />
+            <EditText
+                android:id="@+id/address"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:background="@color/field"
+                android:hint="@string/address_label"
+                android:importantForAutofill="no"
+                android:imeOptions="actionGo"
+                android:inputType="textUri"
+                android:minHeight="52dp"
+                android:padding="14dp"
+                android:textColor="@color/text"
+                android:textColorHint="@color/muted" />
+            <TextView
+                style="@style/PitWall.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:id="@+id/setup_message"
+                android:accessibilityLiveRegion="polite"
+                android:textColor="@color/accent"
+                android:visibility="gone" />
+            <Button
+                style="@style/PitWall.Primary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:id="@+id/connect"
+                android:text="@string/connect" />
+        </LinearLayout>
+    </ScrollView>
+
+    <ScrollView
+        android:id="@+id/error"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:visibility="gone">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:padding="28dp">
+            <TextView
+                style="@style/PitWall.Title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/error_title" />
+            <TextView
+                style="@style/PitWall.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:id="@+id/error_message" />
+            <Button
+                style="@style/PitWall.Primary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:id="@+id/retry"
+                android:text="@string/retry" />
+            <Button
+                style="@style/PitWall.Secondary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:id="@+id/change_server"
+                android:text="@string/change_server" />
+        </LinearLayout>
+    </ScrollView>
+</FrameLayout>

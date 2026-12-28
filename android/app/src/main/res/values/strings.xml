@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pit Wall</string>
+    <string name="setup_title">Connect to Pit Wall</string>
+    <string name="setup_help">Enter the address of your Pit Wall server.\n\nHosted: https://your-app.streamlit.app\nOn this Wi-Fi: 192.168.1.20:8501</string>
+    <string name="address_label">Server address</string>
+    <string name="connect">Connect</string>
+    <string name="bad_address">That address cannot be used. Check the spelling. Servers outside your own network must start with https://</string>
+    <string name="error_title">Cannot reach Pit Wall</string>
+    <string name="cannot_reach">%1$s did not answer.\n(%2$s)\n\nA hosted server can take a minute to wake up. A server on your Wi-Fi must be running, and this phone must be on the same network.</string>
+    <string name="page_stopped">Android closed the page to free memory</string>
+    <string name="retry">Try again</string>
+    <string name="change_server">Change server</string>
+    <string name="downloading">Downloading %1$s</string>
+    <string name="download_failed">This file cannot be downloaded in the app</string>
+    <string name="no_browser">No app can open this link</string>
+</resources>

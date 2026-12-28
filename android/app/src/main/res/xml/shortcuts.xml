@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the app icon to change the server -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="change_server"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/change_server">
+        <intent
+            android:action="uk.rohanparekh.pitwall.CHANGE_SERVER"
+            android:targetPackage="uk.rohanparekh.pitwall"
+            android:targetClass="uk.rohanparekh.pitwall.MainActivity" />
+    </shortcut>
+</shortcuts>

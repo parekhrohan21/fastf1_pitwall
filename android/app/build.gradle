@@ -1,0 +1,62 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Address the app opens on first launch: -Ppitwall.url=https://... or PITWALL_URL.
+// Left empty, the app asks for it.
+def serverUrl = (project.findProperty('pitwall.url') ?: System.getenv('PITWALL_URL') ?: '').trim()
+if (!(serverUrl ==~ /(https?:\/\/[A-Za-z0-9.:\/_-]+)?/)) {
+    throw new GradleException("pitwall.url must be a plain http(s) address, got: ${serverUrl}")
+}
+
+// Release signing key, from the environment only. See README, "Android app".
+def keystore = System.getenv('PITWALL_KEYSTORE')
+
+android {
+    namespace = 'uk.rohanparekh.pitwall'
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = 'uk.rohanparekh.pitwall'
+        minSdk = 29
+        targetSdk = 36
+        versionCode = 1
+        versionName = '1.0.0'
+        buildConfigField 'String', 'SERVER_URL', "\"${serverUrl}\""
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    signingConfigs {
+        if (keystore) {
+            release {
+                storeFile = file(keystore)
+                storePassword = System.getenv('PITWALL_KEYSTORE_PASSWORD')
+                keyAlias = System.getenv('PITWALL_KEY_ALIAS')
+                keyPassword = System.getenv('PITWALL_KEY_PASSWORD') ?: System.getenv('PITWALL_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            if (keystore) signingConfig = signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    lint {
+        warningsAsErrors = false
+        abortOnError = true
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
