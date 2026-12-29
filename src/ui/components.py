@@ -15,7 +15,12 @@ Rendering Guardrails:
      from `src/ui/styles.py` rather than hard-coding tyre hexes.
 """
 
+import base64
+from functools import lru_cache
+from pathlib import Path
+
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
@@ -44,12 +49,12 @@ from src.data.loader import (
     CHAMP_NO_POINTS, ChampFetchError, _build_points_progression, _champ_contention, _champ_fl_point,
     _champ_max_left, _champ_points, _earliest_clinch, _leader_requirement, _load_championship_state,
     _load_session_swing, _magic_number, _next_event_scenarios,
-    BATTLE_VSC_END_S, SCI_KINDS, SCI_REF_WINDOW_S, _load_sc_impact,
+    BATTLE_VSC_END_S, SCI_KINDS, SCI_REF_WINDOW_S, _load_sc_impact, _load_replay,
     _build_ghost_lap_cached
 )
 from src.charts.plotly import (
     _lap_history_fig, _fuel_pace_fig, _stint_fig, _gap_chart_fig,
-    _speed_map_fig, _input_map_fig, build_replay_fig, build_corner_fig,
+    _speed_map_fig, _input_map_fig, build_corner_fig,
     build_grid_heatmap_fig, build_stint_consistency_fig, build_weather_correlation_fig,
     build_track_evolution_fig,
     build_multi_year_comparison_fig, build_braking_efficiency_fig, build_traction_exit_fig, build_gear_shift_fig,
@@ -1022,6 +1027,28 @@ def _render_position_section(sess_k, laps_df, highlight_drivers, highlight_colou
 
 
 
+@lru_cache(maxsize=1)
+def _replay_player() -> tuple[str, str]:
+    """The player's CSS and JavaScript, shared with the GitHub Pages app (web/)."""
+    web = Path(__file__).resolve().parents[2] / "web"
+    return (web / "replay.css").read_text(encoding="utf-8"), (web / "replay.js").read_text(encoding="utf-8")
+
+
+def _replay_html(blob: bytes, dark: bool) -> str:
+    """A self-contained page with the replay player and one session's data, for components.html."""
+    css, js = _replay_player()
+    return (
+        f"<!DOCTYPE html><html lang='en-GB' data-theme='{'dark' if dark else 'light'}'><meta name='viewport' content='width=device-width'>"
+        f"<style>{css} html, body {{ margin: 0; height: 100%; background: transparent; }}\n@media (max-width: 840px) {{ .rp {{ grid-template-rows: 380px auto auto; }} }}</style><div id='replay' style='height:100%'></div>"
+        f"<script>{js}\nconst bytes = Uint8Array.from(atob('{base64.b64encode(blob).decode()}'), c => c.charCodeAt(0));"
+        "PitWallReplay.decode(bytes.buffer).then(d => {"
+        "const el = document.getElementById('replay'), frame = window.frameElement; PitWallReplay.mount(el, d);"
+        # Narrow screens stack the race order under the map: grow the frame so only the page scrolls
+        "const fit = () => frame && frame.style.setProperty('height', (innerWidth <= 840 ? el.firstElementChild.offsetHeight : 760) + 'px', 'important');"
+        "new ResizeObserver(fit).observe(el.firstElementChild); addEventListener('resize', fit); });</script></html>"
+    )
+
+
 def render_maps_block(session_obj, sess_k: str, driver: str, colour: str, lap, key_suffix: str = "single",
                       other_driver: str | None = None, other_colour: str | None = None, other_lap=None,
                       fmt_func=None, **kwargs):
@@ -1029,7 +1056,7 @@ def render_maps_block(session_obj, sess_k: str, driver: str, colour: str, lap, k
     Render the 5-tab interactive circuit analysis suite:
       1. Track Map (single-driver circuit trace or 25-mini-sector speed dominance)
       2. Driver Inputs (full-throttle / braking / coasting GPS overlay)
-      3. Race Replay (animated multi-car timeline cached in `st.session_state`)
+      3. Race Replay (canvas player from web/replay.js, shared with the GitHub Pages app, #224)
       4. Corner Analysis (apex speed, braking distance, steering angle, DRS)
       5. Traction & Exit (throttle pick-up dynamics with unique `maptab_{key_suffix}` keys)
     """
@@ -1080,19 +1107,15 @@ def render_maps_block(session_obj, sess_k: str, driver: str, colour: str, lap, k
             
     with map_tab3:
         if session_obj is not None:
-            replay_key = f"replay_fig_{sess_k}_{key_suffix}"
-            if replay_key not in st.session_state:
-                with st.spinner("Building replay animation..."):
-                    fig_rep, err = build_replay_fig(session_obj)
-                    if err:
-                        st.warning(err)
-                    else:
-                        st.session_state[replay_key] = fig_rep
-            
-            if replay_key in st.session_state and st.session_state[replay_key] is not None:
-                # the replay figure is built once on button press and kept in session
-                # state, so later reruns redraw it without rebuilding the animation
-                st.plotly_chart(st.session_state[replay_key], width="stretch", key=f"replay_chart_{sess_k}_{key_suffix}")
+            with st.spinner("Preparing the replay..."):
+                race = str(getattr(session_obj, "name", "")) in ("Race", "Sprint")
+                blob = _load_replay(sess_k, session_obj, race)
+            if blob is None:
+                st.info("No replay for this session: there are no recorded car positions for it. "
+                        "Races and Sprints from 2023 on have one.")
+            else:
+                components.html(_replay_html(blob, st.session_state.get("dark_mode", True)), height=760)
+                st.caption("Tap a car or a name to follow a driver. Drag to move the map; pinch or scroll to zoom.")
         else:
             st.info("Load a session to view animated replay.")
             

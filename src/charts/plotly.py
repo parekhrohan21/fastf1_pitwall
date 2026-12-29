@@ -565,221 +565,6 @@ def _input_map_fig(l_obj, drv: str, col: str, sess_key: str):
     return fig, warning_msg
 
 
-def build_replay_fig(session_obj):
-    """
-    Build an animated multi-car circuit replay figure (`(replay_fig, err_msg)`).
-
-    Resamples every driver's `session_obj.pos_data` (`X`, `Y`) onto a uniform 5-second
-    `SessionTime` grid (capped at `MAX_FRAMES = 500`), masks cars with `NaN` once they
-    retire (`t_grid > retired_at + T_STEP`), thins the static circuit outline to ~1,000
-    points, and attaches interactive Play/Pause buttons plus a scrubbed time slider.
-    """
-    # ── Build driver number → abbr + colour map
-    drv_meta = {}
-    for drv_num in session_obj.drivers:
-        try:
-            info = session_obj.get_driver(drv_num)
-            abbr   = info.get("Abbreviation", drv_num)
-            colour_val = _team_colour(info.get("TeamName", ""))
-            drv_meta[drv_num] = {"abbr": abbr, "colour": colour_val}
-        except Exception:
-            drv_meta[drv_num] = {"abbr": drv_num, "colour": "#888"}
-
-    # ── Extract position time series for each driver
-    T_STEP   = 5          # seconds between animation frames
-    MAX_SECS = 7200       # cap at 2 hours
-    MAX_FRAMES = 500
-
-    all_data = {}         # drv_num -> {t, x, y}
-    for drv_num in session_obj.drivers:
-        try:
-            pdf = session_obj.pos_data[drv_num]
-            if pdf is None or pdf.empty:
-                continue
-            t_s = pdf["SessionTime"].dt.total_seconds().values
-            all_data[drv_num] = {
-                "t": t_s,
-                "x": pdf["X"].values,
-                "y": pdf["Y"].values,
-            }
-        except Exception:
-            pass
-
-    if not all_data:
-        return None, "No position data available for this session."
-
-    # ── Build common time grid
-    t_min = min(d["t"][0]  for d in all_data.values())
-    t_max = min(max(d["t"][-1] for d in all_data.values()), t_min + MAX_SECS)
-    t_grid = np.arange(t_min, t_max, T_STEP)
-    if len(t_grid) > MAX_FRAMES:
-        t_grid = t_grid[:MAX_FRAMES]
-
-    # ── Pre-interpolate positions for every driver onto t_grid
-    grids = {}
-    valid_drvs = []
-    for drv_num, d in all_data.items():
-        if len(d["t"]) < 10:
-            continue
-        xi = np.interp(t_grid, d["t"], d["x"], left=np.nan, right=np.nan)
-        yi = np.interp(t_grid, d["t"], d["y"], left=np.nan, right=np.nan)
-        retired_at = d["t"][-1]
-        xi[t_grid > retired_at + T_STEP] = np.nan
-        yi[t_grid > retired_at + T_STEP] = np.nan
-        grids[drv_num] = (xi, yi)
-        valid_drvs.append(drv_num)
-
-    if not valid_drvs:
-        return None, "Insufficient position data for animation."
-
-    # ── Track outline from the driver with most data points
-    longest = max(all_data, key=lambda k: len(all_data[k]["t"]))
-    track_x = all_data[longest]["x"]
-    track_y = all_data[longest]["y"]
-
-    # Thin track to ~1000 pts for display
-    thin = max(1, len(track_x) // 1000)
-    track_x = track_x[::thin]
-    track_y = track_y[::thin]
-
-    def _fmt(sec: float) -> str:
-        m, s = int(sec // 60), int(sec % 60)
-        return f"{m:02d}:{s:02d}"
-
-    # ── Build initial traces
-    init_traces = [
-        go.Scatter(
-            x=track_x, y=track_y,
-            mode="lines",
-            line=dict(color="gray", width=14),
-            showlegend=False, hoverinfo="skip",
-        )
-    ]
-    for drv_num in valid_drvs:
-        meta  = drv_meta.get(drv_num, {"abbr": drv_num, "colour": "#888"})
-        xi, yi = grids[drv_num]
-        px, py = xi[0], yi[0]
-        init_traces.append(go.Scatter(
-            x=[px] if not np.isnan(px) else [],
-            y=[py] if not np.isnan(py) else [],
-            mode="markers+text",
-            marker=dict(
-                color=meta["colour"], size=14,
-                line=dict(color="black", width=1.5),
-            ),
-            text=[meta["abbr"]],
-            textposition="top center",
-            textfont=dict(size=8, color=meta["colour"]),
-            name=meta["abbr"],
-            hovertemplate=f"<b>{meta['abbr']}</b><extra></extra>",
-        ))
-
-    # ── Build animation frames
-    frames = []
-    slider_steps = []
-    for f_i, t_val in enumerate(t_grid):
-        label = _fmt(t_val)
-        fdata = [
-            go.Scatter(
-                x=track_x, y=track_y,
-                mode="lines",
-                line=dict(color="gray", width=14),
-                showlegend=False, hoverinfo="skip",
-            )
-        ]
-        for drv_num in valid_drvs:
-            meta  = drv_meta.get(drv_num, {"abbr": drv_num, "colour": "#888"})
-            xi, yi = grids[drv_num]
-            px, py = xi[f_i], yi[f_i]
-            fdata.append(go.Scatter(
-                x=[px] if not np.isnan(px) else [],
-                y=[py] if not np.isnan(py) else [],
-                mode="markers+text",
-                marker=dict(
-                    color=meta["colour"], size=14,
-                    line=dict(color="black", width=1.5),
-                ),
-                text=[meta["abbr"]],
-                textposition="top center",
-                textfont=dict(size=8, color=meta["colour"]),
-                name=meta["abbr"],
-                hovertemplate=f"<b>{meta['abbr']}</b><extra></extra>",
-            ))
-
-        frames.append(go.Frame(data=fdata, name=label))
-        # Add slider step only every ~12 frames to reduce clutter
-        slider_steps.append(dict(
-            args=[[label], dict(
-                frame=dict(duration=150, redraw=False),
-                transition=dict(duration=0),
-                mode="immediate",
-            )],
-            label=label if f_i % 12 == 0 else "",
-            method="animate",
-        ))
-
-    # ── Compose layout
-    layout = go.Layout(
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        showlegend=True,
-        legend=dict(
-            bordercolor="gray", borderwidth=0.5,
-            orientation="v", x=1.01, y=0.5,
-            yanchor="middle",
-            itemsizing="constant",
-        ),
-        xaxis=dict(visible=False, scaleanchor="y", scaleratio=1),
-        yaxis=dict(visible=False),
-        height=560,
-        margin=dict(l=0, r=130, t=20, b=70),
-        hoverlabel=dict(bgcolor="#111", font_color="#eee", bordercolor="#333"),
-        updatemenus=[dict(
-            type="buttons", showactive=False,
-            x=0.04, y=-0.10, xanchor="left",
-            buttons=[
-                dict(
-                    label="▶  Play",
-                    method="animate",
-                    args=[None, dict(
-                        frame=dict(duration=150, redraw=False),
-                        transition=dict(duration=0),
-                        fromcurrent=True, mode="immediate",
-                    )],
-                ),
-                dict(
-                    label="⏸  Pause",
-                    method="animate",
-                    args=[[None], dict(
-                        frame=dict(duration=0, redraw=False),
-                        transition=dict(duration=0),
-                        mode="immediate",
-                    )],
-                ),
-            ],
-            font=dict(color="#ccc", size=12),
-            bgcolor="#1a1a1a", bordercolor="#333",
-            pad=dict(r=10, t=8),
-        )],
-        sliders=[dict(
-            active=0,
-            steps=slider_steps,
-            currentvalue=dict(
-                prefix="Session time  ",
-                font=dict(color="#777", size=11),
-                visible=True, xanchor="center",
-            ),
-            pad=dict(t=45, b=8),
-            font=dict(color="#444", size=8),
-            bgcolor="#111", bordercolor="#1e1e1e",
-            tickcolor="#2a2a2a",
-            len=0.88, x=0.06,
-        )],
-    )
-
-    replay_fig = go.Figure(data=init_traces, layout=layout, frames=frames)
-    return replay_fig, None
-
-
 def build_corner_fig(win1, win2, driver, other_driver, colour, other_colour, apex_dist, fmt_func=None):
     """
     Build a 4-row corner performance subplot (`(fig, stats1, stats2)`) around `apex_dist`.
@@ -1017,7 +802,7 @@ def build_corner_fig(win1, win2, driver, other_driver, colour, other_colour, ape
     fig.update_layout(
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(15,15,20,0.6)",
-        font=dict(color="#e8e8e8", family="Inter, sans-serif"),
+        font=dict(color="#e8e8e8", family="Roboto, sans-serif"),
         height=820,
         margin=dict(l=60, r=40, t=40, b=40),
         showlegend=True,
@@ -1421,7 +1206,7 @@ def build_stint_consistency_fig(consistency_data: dict, highlight_drivers: list,
         ),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#e8e8e8", family="Inter, sans-serif"),
+        font=dict(color="#e8e8e8", family="Roboto, sans-serif"),
         yaxis=dict(
             title="Lap Time (seconds)",
             gridcolor="rgba(128,128,128,0.2)",
@@ -1544,11 +1329,11 @@ def build_weather_correlation_fig(
     fig.update_layout(
         title=dict(
             text="<b>Track Temperature & Weather Impact Correlation</b>",
-            font=dict(size=16, color="#ffffff", family="Inter, sans-serif"),
+            font=dict(size=16, color="#ffffff", family="Roboto, sans-serif"),
         ),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(15,15,20,0.6)",
-        font=dict(color="#e8e8e8", family="Inter, sans-serif"),
+        font=dict(color="#e8e8e8", family="Roboto, sans-serif"),
         margin=dict(l=60, r=60, t=60, b=50),
         legend=dict(
             orientation="h",
@@ -1694,11 +1479,11 @@ def build_track_evolution_fig(
     fig.update_layout(
         title=dict(
             text="<b>Track Evolution & Grip Improvement Ramp</b>",
-            font=dict(size=16, color="#ffffff", family="Inter, sans-serif"),
+            font=dict(size=16, color="#ffffff", family="Roboto, sans-serif"),
         ),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(15,15,20,0.6)",
-        font=dict(color="#e8e8e8", family="Inter, sans-serif"),
+        font=dict(color="#e8e8e8", family="Roboto, sans-serif"),
         margin=dict(l=60, r=60, t=60, b=100),
         # Legend sits below the plot: with up to five entries it is wide enough
         # to collide with the title when placed above the chart.
@@ -1811,7 +1596,7 @@ def build_multi_year_comparison_fig(
     fig.update_layout(
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(15,15,20,0.6)",
-        font=dict(color="#e8e8e8", family="Inter, sans-serif"),
+        font=dict(color="#e8e8e8", family="Roboto, sans-serif"),
         margin=dict(l=60, r=40, t=50, b=50),
         legend=dict(
             orientation="h",
