@@ -362,7 +362,7 @@ const PitWallOnboard = (() => {
       const ahead = (p, q) => (q.x - p.x) * Math.cos(p.h) + (q.y - p.y) * Math.sin(p.h);
       const [rear, front] = ahead(a, b) >= 0 ? [a, b] : [b, a], apart = Math.hypot(front.x - rear.x, front.y - rear.y);
       const line = Math.atan2(front.y - rear.y, front.x - rear.x), h = rear.h + turn(line - rear.h) * clamp((apart - 8) / 30, 0, 1);
-      return { apart, h, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, back: apart / 2 + 13 + apart * 0.12, z: 5 + apart * 0.16 };
+      return { apart, h, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, back: apart / 2 + 13 + apart * 0.22, z: 5 + apart * 0.16 };
     }
     return { draw, along, headingNear, roadHeading, cornerEye, battleEye, track, pit };
   }
