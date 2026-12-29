@@ -488,11 +488,10 @@ def inject_styles(primary_colour="#FF8700"):
     z-index: 2;
     }
     .team-logo {
-    height: 30px;
-    width: auto;
-    max-width: 110px;
+    height: 36px;
+    width: 110px;
+    background: right center / contain no-repeat;
     opacity: 0.85;
-    object-fit: contain;
     filter: drop-shadow(0 2px 6px rgba(0,0,0,0.15));
     transition: opacity 0.3s ease;
     }
@@ -787,6 +786,9 @@ def inject_styles(primary_colour="#FF8700"):
     }
     .team-name-label {
         text-align: center !important;
+    }
+    .team-logo {
+        background-position: center !important;
     }
     .driver-banner:hover .team-badge {
         transform: none !important;

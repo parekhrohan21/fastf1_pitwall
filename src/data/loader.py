@@ -337,32 +337,55 @@ def hex_to_rgb(hex_col: str) -> str:
         return "255, 135, 0"
 
 
-def _team_logo(team: str, year: int = 2024) -> str:
-    """Resolve a constructor name to its official Formula 1 media CDN logo URL for `year`."""
+# Constructor name fragment -> logo name on F1's media server: (2019-2023 path, 2024+ path).
+# None: the team did not race in those seasons. "racing bulls" must come before "rb".
+_TEAM_LOGOS = {
+    "red bull": ("red-bull-racing", "redbullracing"),
+    "ferrari": ("ferrari", "ferrari"),
+    "mclaren": ("mclaren", "mclaren"),
+    "mercedes": ("mercedes", "mercedes"),
+    "aston martin": ("aston-martin", "astonmartin"),
+    "haas": ("haas-f1-team", "haas"),
+    "williams": ("williams", "williams"),
+    "alpine": ("alpine", "alpine"),
+    "racing bulls": (None, "racingbulls"),
+    "vcarb": (None, "racingbulls"),
+    "rb": (None, "racingbulls"),
+    "sauber": (None, "kicksauber"),
+    "audi": (None, "audi"),
+    "cadillac": (None, "cadillac"),
+    "alfa romeo": ("alfa-romeo", None),
+    "racing point": ("racing-point", None),
+    "renault": ("renault", None),
+    "alphatauri": ("alphatauri", None),
+    "toro rosso": ("toro-rosso", None),
+}
+
+
+def _team_logo(team: str, year: int = 2024, dark: bool = True) -> str:
+    """
+    URL of a constructor's logo on F1's media server for `year`, or "" when there is none.
+
+    F1 stopped adding logos to the old path after 2025, so 2024+ uses the path of its current
+    site. From 2025 that has white and black versions, picked by `dark` (the page theme); the
+    2024 logos are coloured tiles that suit both. There are no logos before 2019.
+    """
     t = team.lower()
-    mapping = {
-        "red bull": "red-bull-racing-logo.png",
-        "ferrari": "ferrari-logo.png",
-        "mclaren": "mclaren-logo.png",
-        "mercedes": "mercedes-logo.png",
-        "aston martin": "aston-martin-logo.png",
-        "haas": "haas-f1-team-logo.png",
-        "williams": "williams-logo.png",
-        "alpine": "alpine-logo.png",
-        "rb": "rb-logo.png",
-        "vcarb": "rb-logo.png",
-        "racing bulls": "rb-logo.png",
-        "sauber": "kick-sauber-logo.png",
-        "alfa romeo": "alfaromeo-logo.png",
-        "racing point": "racing-point-logo.png",
-        "renault": "renault-logo.png",
-        "alphatauri": "alphatauri-logo.png"
-    }
-    # Match constructor substrings case-insensitively so sponsor-prefixed names still resolve
-    for k, filename in mapping.items():
-        if k in t:
-            return f"https://media.formula1.com/content/dam/fom-website/teams/{year}/{filename}"
-    return ""
+    names = next((v for k, v in _TEAM_LOGOS.items() if k in t), None)
+    if names is None or year < 2019:
+        return ""
+    old, new = names
+    if year < 2024:
+        if old == "alfa-romeo" and year < 2022:
+            old = "alfa-romeo-racing"
+        return f"https://media.formula1.com/content/dam/fom-website/teams/{year}/{old}-logo.png" if old else ""
+    if new == "racingbulls" and year == 2024:
+        new = "rb"      # the team's name that season
+    if not new:
+        return ""
+    version = "" if year == 2024 else "white" if dark else "black"
+    return ("https://media.formula1.com/image/upload/c_fit,h_90,w_330/q_auto/common/f1/"
+            f"{year}/{new}/{year}{new}logo{version}.webp")
 
 
 def _team_colour(team: str) -> str:

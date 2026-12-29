@@ -470,26 +470,20 @@ def render_summary(lap, driver: str, colour: str = "#FF8700", session_obj=None, 
     try:
         driver_info = active_sess.get_driver(driver)
         raw_team    = driver_info.get("TeamName", "")
-        logo_url    = _team_logo(raw_team, active_year)
+        logo_url    = _team_logo(raw_team, int(active_year), st.session_state.get("dark_mode", True))
         headshot_url = driver_info.get("HeadshotUrl", "") or ""
     except Exception:
         raw_team     = ""
         logo_url     = ""
         headshot_url = ""
 
-    if logo_url and raw_team:
-        team_badge_html = (
-            f"<div class='team-badge'>"
-            f"<img src='{logo_url}' class='team-logo'>"
-            f"<span class='team-name-label'>{raw_team}</span>"
-            f"</div>"
-        )
-    elif logo_url:
-        team_badge_html = f"<div class='team-badge'><img src='{logo_url}' class='team-logo'></div>"
-    elif raw_team:
-        team_badge_html = f"<div class='team-badge'><span class='team-name-label'>{raw_team}</span></div>"
-    else:
-        team_badge_html = ""
+    # The logo is a background image, not <img>: if F1 moves the file, nothing is drawn and the
+    # team name still shows (st.markdown strips onerror handlers, so an <img> would look broken).
+    logo_html = f"<div class='team-logo' style=\"background-image:url('{logo_url}');\"></div>" if logo_url else ""
+    team_badge_html = (
+        f"<div class='team-badge'>{logo_html}<span class='team-name-label'>{raw_team}</span></div>"
+        if raw_team else ""
+    )
 
     headshot_html = (
         f"<img src='{headshot_url}' class='driver-headshot' "
