@@ -73,6 +73,7 @@ sequence; the mapping is given in each record where one exists.
 | [041](#adr-041--safety-car-impact-measured-against-cars-on-the-same-part-of-the-track) | Safety Car impact measured against cars on the same part of the track | #215 |
 | [042](#adr-042--ghost-lap-head-to-head-circuit-animation-216) | Ghost Lap head-to-head circuit animation | #216 |
 | [043](#adr-043--one-hosted-server-with-a-thin-android-shell) | One hosted server with a thin Android shell | #223 |
+| [044](#adr-044--static-replay-app-on-github-pages-and-one-shared-replay-player) | Static replay app on GitHub Pages and one shared replay player | #224 |
 
 ---
 
@@ -842,3 +843,28 @@ plus out-lap sector deltas $S_1, S_2, S_3$ against clean sector baselines. A sta
 - *Capacitor or Cordova*: adds a JavaScript toolchain for about 300 lines of Java.
 
 **Consequences & guardrails.** The Android app needs a connection to the server. The release APK is about 70 KB. Checked on an Android 16 emulator: loading a race, downloading a CSV, rotation, back, full screen, an external link, a stopped server and retry. Not checked: a real phone, or a server on Community Cloud. `tests/test_web_app.py` (6 tests) and `ServerAddressTest.java` (6 tests); CI also starts the Docker image on a host-supplied port.
+
+---
+
+## ADR-044 — Static replay app on GitHub Pages and one shared replay player
+
+**Issue / PR:** #224 · `AGENT.md` Decision #62 · `web/`, `src/data/replay.py`, `scripts/build_replays.py`, `.github/workflows/pages.yml`, `src/ui/styles.py`
+
+**Context.** The web app was to run on GitHub Pages, which serves files and cannot run Python. The dashboard's replay was a Plotly animation in 5-second steps that stopped after about 42 minutes. The Android app needed a server that did not exist yet.
+
+**Decision.**
+1. *Separate static app*: `web/` shows replays, lap charts and tyres from files prepared in advance. The telemetry analysis stays in the dashboard.
+2. *File format*: a JSON header (drivers, laps, stints, order, gaps, flags) and positions on a 0.5 s grid, stored as 16-bit differences and gzipped. A full race is about 650 KB instead of over 80 MB of JSON.
+3. *Player*: a canvas redrawn on every frame, with positions interpolated between samples. The dashboard embeds the same two files in an iframe.
+4. *Data*: a weekly GitHub Action builds missing races from OpenF1 onto the `replay-data` branch, so `main` stays small. Browsers never call OpenF1 themselves.
+5. *Real positions only*: sessions loaded from the free APIs have synthetic positions, so the dashboard plays the published file for those races, or says there is no replay.
+6. *Android*: opens the Pages app unless the user enters their own server. The service worker keeps opened races available offline.
+7. *Theme*: Material Design 3 tokens in one layer loaded after the older rules, for dark and light.
+
+**Alternatives & trade-offs.**
+- *Python in the browser (Pyodide, stlite)*: tens of megabytes to download, and FastF1 cannot reach F1's servers from a browser.
+- *Fetching OpenF1 from the page*: over 80 MB per race, and its request limit is shared by everyone on the network.
+- *Shorter Plotly steps*: every frame is a full figure update; ten times the frames would freeze the page.
+- *Rewriting the old stylesheet*: more risk for the same look.
+
+**Consequences & guardrails.** The player runs at 60 frames a second on desktop and phone widths, also at 60× speed. The web app covers Races and Sprints from 2023, where OpenF1 begins; its data licence is non-commercial. In light mode Streamlit still draws data tables dark: inverting them turned yellow flags brown. Checked on an Android 16 emulator, not on a real phone. `tests/test_replay.py` (11 tests) and `tests/test_pages_app.py` (4 tests).
