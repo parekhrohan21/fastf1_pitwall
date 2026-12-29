@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.data import replay  # noqa: E402
 
 API = "https://api.openf1.org/v1/"
+CIRCUITS = "https://api.multiviewer.app/api/v1/circuits/"
 FIRST_YEAR = 2023
 _last_call = 0.0
 
@@ -48,6 +49,20 @@ def fetch(endpoint: str, query: str) -> list[dict]:
     raise RuntimeError(f"OpenF1 did not answer: {endpoint}?{query}")
 
 
+def corners(circuit: int, year: int) -> list[list] | None:
+    """Official corners as [number, letter, x, y] from MultiViewer; [] if it has none, None to try again next time."""
+    try:
+        r = requests.get(f"{CIRCUITS}{circuit}/{year}", timeout=30, headers={"User-Agent": "Mozilla/5.0"})
+        if r.status_code == 404:
+            return []
+        r.raise_for_status()
+        return [[c["number"], c.get("letter") or "", round(c["trackPosition"]["x"]), round(c["trackPosition"]["y"])]
+                for c in r.json().get("corners") or []]
+    except (requests.RequestException, ValueError, KeyError) as e:
+        print(f"    corners {circuit}/{year}: {e!r}", flush=True)
+        return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("out", type=Path)
@@ -62,11 +77,21 @@ def main() -> int:
     years = args.years or range(now.year, FIRST_YEAR - 1, -1)
     built = 0
     failed = []
+
+    def save() -> None:
+        races = sorted(index.values(), key=lambda e: (e["date"], e["session"] == "Race"), reverse=True)
+        index_file.write_text(json.dumps({"v": replay.VERSION, "races": races}, separators=(",", ":"), ensure_ascii=False))
+
     for year in sorted(years, reverse=True):
         names = {m["meeting_key"]: m["meeting_name"] for m in fetch("meetings", f"year={year}")}
         sessions = [s for s in fetch("sessions", f"year={year}")
                     if s["session_name"] in ("Race", "Sprint") and not s.get("is_cancelled")
                     and datetime.fromisoformat(s["date_end"]) < now - timedelta(hours=3)]
+        for s in sessions:      # races from before corners were stored, or when MultiViewer did not answer
+            entry = index.get(s["session_key"])
+            if entry and entry.get("corners") is None:
+                entry["corners"] = corners(s["circuit_key"], year)
+        save()
         for s in sorted(sessions, key=lambda s: s["date_start"], reverse=True):
             key = s["session_key"]
             path = args.out / f"{key}.bin"
@@ -87,10 +112,9 @@ def main() -> int:
                 "kb": round(path.stat().st_size / 1024),
                 "track": header["track"][::4],      # small outline for the race card
             }
+            index[key]["corners"] = corners(s["circuit_key"], year)
             built += 1
-            # Written after every race, so an interrupted run keeps its work
-            races = sorted(index.values(), key=lambda e: (e["date"], e["session"] == "Race"), reverse=True)
-            index_file.write_text(json.dumps({"v": replay.VERSION, "races": races}, separators=(",", ":"), ensure_ascii=False))
+            save()          # after every race, so an interrupted run keeps its work
             print(f"built {title}: {index[key]['kb']} KB", flush=True)
     print(f"{built} built, {len(index)} in the index, {len(failed)} skipped")
     return 0
