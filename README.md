@@ -143,7 +143,7 @@ The application is built on a modern, high-performance telemetry analytics stack
 | **`fpdf2`** & **`Pillow`** | `≥ 2.7.5` / `≥ 10.0.0` | Broadcast-quality Post-Race Debrief PDF generation engine with high-DPI figure captures. |
 | **`kaleido`** | `≥ 0.2.1` | Static image rendering engine for Plotly figures during report compilation. |
 | **`imageio`** & **`imageio-ffmpeg`** | `≥ 2.34.0` / `≥ 0.5.1` | H.264 MP4 encoding for the Brag Video (optional: without them the clip falls back to an animated GIF built with Pillow). |
-| **`pytest`** & **`pytest-mock`** | `≥ 8.0.0` / `≥ 3.12.0` | Automated test suite execution (**369 unit/integration tests across 40 dedicated modules**). |
+| **`pytest`** & **`pytest-mock`** | `≥ 8.0.0` / `≥ 3.12.0` | Automated test suite execution (**384 unit/integration tests across 41 dedicated modules**). |
 
 > [!IMPORTANT]
 > **Streamlit Version Warning**: The dashboard strictly utilizes Streamlit's modern `width='stretch'` / `width='content'` parameterization. Running on older Streamlit versions (< 1.44.0) will cause deprecation warnings or layout rendering errors. Always use the pinned dependencies in `requirements.txt`.
@@ -235,7 +235,7 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 - **Dynamic Constructor Theming & Light/Dark Mode** ([Issue #112](https://github.com/parekhrohan21/fastf1_pitwall/issues/112), Commits `dbe8b59`, `a669c45`, `32160d7`): Automatically recolours cards, banners, and charts to match team liveries, with an instant toggle between midnight dark mode and light mode and full light-mode contrast overrides for BaseWeb selectboxes, virtualised dropdown popovers, checkboxes, toggles, and expanders.
 - **Connection Diagnostics & Anti-Bot Bypass** ([Issue #100](https://github.com/parekhrohan21/fastf1_pitwall/issues/100), [Issue #105](https://github.com/parekhrohan21/fastf1_pitwall/issues/105), Commit `abc2b87`): TLS impersonation (`curl_cffi`) and sidebar diagnostics to bypass CloudFront/Cloudflare 403 blocks. Displays the active data source in the sidebar diagnostics panel and probes both free APIs and upstream servers (`livetiming_rejects_requests`).
 - **Modular Architecture, Plain-Language Commentary & ADRs** ([Issue #82](https://github.com/parekhrohan21/fastf1_pitwall/issues/82), [Issue #164](https://github.com/parekhrohan21/fastf1_pitwall/issues/164), [Issue #172](https://github.com/parekhrohan21/fastf1_pitwall/issues/172), [Issue #177](https://github.com/parekhrohan21/fastf1_pitwall/issues/177)): Refactored into clean `src/` modules (`src/data/`, `src/charts/`, `src/ui/`), purged duplicate code from `app.py`, documented **42 Architecture Decision Records** in [DECISIONS.md](DECISIONS.md), and added a complete imported-function reference index, `@st.fragment` docstrings, and plain-language commentary across `app.py`'s 11-stage render pipeline, chart builders, and UI components.
-- **Automated Pytest Test Suite** ([Issue #83](https://github.com/parekhrohan21/fastf1_pitwall/issues/83)): Comprehensive test coverage with **369 automated pytest unit and integration tests** across 40 dedicated modules.
+- **Automated Pytest Test Suite** ([Issue #83](https://github.com/parekhrohan21/fastf1_pitwall/issues/83)): Comprehensive test coverage with **384 automated pytest unit and integration tests** across 41 dedicated modules.
 
 ---
 
@@ -320,7 +320,7 @@ fastf1_pitwall/
 │                               # weekend progression, dirty air, brag video, Safety Car & VSC impact,
 │                               # Ghost Lap Head-to-Head section (#216), championship & title scenarios,
 │                               # traction & export panels
-├── tests/                      # Automated Pytest suite (369 tests across 40 dedicated modules)
+├── tests/                      # Automated Pytest suite (384 tests across 41 dedicated modules)
 │   ├── conftest.py                     # Shared fixtures: mock Race / Qualifying / Practice results and laps tables
 │   ├── test_track_map_layout_217.py    # Track Map & Ghost Lap top-of-page layout order, fragment keys & fallback (#217)
 │   ├── test_ghost_lap.py               # Ghost Lap time alignment, sector-knot gap match, frame cap & Plotly animation (#216)
@@ -332,6 +332,7 @@ fastf1_pitwall/
 │   ├── test_championship.py            # Points tables, contention & ties, clinch scenarios, baseline by session, progression
 │   ├── test_openf1_session_match.py    # Race / Sprint / Qualifying resolve to the right OpenF1 session
 │   ├── test_session_compare_keys.py    # Widget keys never clash with stored session state
+│   ├── test_team_logo.py               # Constructor logo address by season and theme
 │   ├── test_web_app.py                 # Web app manifest & icons, Streamlit hosting config, Docker port & health check
 │   ├── test_sc_impact.py               # SC/VSC/red windows, stops under them vs green stops, pits/track gains, slope chart
 │   ├── test_race_control_classify.py   # Race control lap column, VSC vs Safety Car messages, stewards' investigations
@@ -426,7 +427,7 @@ Before staging or committing any code, always run the pytest automated test suit
 ```bash
 python3.11 -m pytest tests/
 ```
-All **369 unit and integration tests** across 40 test modules must pass cleanly.
+All **384 unit and integration tests** across 41 test modules must pass cleanly.
 
 Then run a python syntax compilation check across all source modules:
 ```bash
@@ -518,6 +519,7 @@ Planned layout/UX improvements and new analytical features (backed by data the a
 
 | Issue / PR | Title | Category | Key Capability Delivered |
 |:---:|---|---|---|
+| [`6827bf4`](https://github.com/parekhrohan21/fastf1_pitwall/commit/6827bf4) | `fix: broken team logo in the driver banner` | Bugfix | F1 has no 2026 logos at the old address. Logos now come from F1's current address from 2024, match dark or light mode, and include Audi and Cadillac. If a logo is missing, only the team name shows. |
 | **[#217](https://github.com/parekhrohan21/fastf1_pitwall/issues/217)** ([`82f7e86`](https://github.com/parekhrohan21/fastf1_pitwall/commit/82f7e86) / [`479068b`](https://github.com/parekhrohan21/fastf1_pitwall/commit/479068b)) | `enhancement: move Track Map section near the top of the page after initial charts` | UX & Layout | Relocated `_frag_track_map()` (`render_maps_block`) and `_frag_ghost_lap()` from Stage 10 up to Stage 8 right after **Lap Time History** and **Fuel-Adjusted Pace Analysis**, preserving `@st.fragment` isolation, `key_suffix` separation (`#208`), and partial-telemetry fallbacks; added 3 regression tests in `tests/test_track_map_layout_217.py` (**363 tests across 39 modules**). |
 | **[#216](https://github.com/parekhrohan21/fastf1_pitwall/issues/216)** ([`4ff8b75`](https://github.com/parekhrohan21/fastf1_pitwall/commit/4ff8b75) / [`b435414`](https://github.com/parekhrohan21/fastf1_pitwall/commit/b435414) / [`a91da07`](https://github.com/parekhrohan21/fastf1_pitwall/commit/a91da07) / [`8793369`](https://github.com/parekhrohan21/fastf1_pitwall/commit/8793369) / [`c9ca4a2`](https://github.com/parekhrohan21/fastf1_pitwall/commit/c9ca4a2)) | `feat: Ghost Lap Head-to-Head Animation on the circuit map` | Telemetry & Visualisation | Time-aligned two-lap circuit animation (`_build_ghost_lap_data`, `_build_ghost_lap_cached`, `build_ghost_lap_fig`, `_render_ghost_lap_section`, `_frag_ghost_lap`) reusing `#199` distance/sector anchoring so the final gap matches the official lap time difference; live gap/speed/gear HUD, Play/Pause (`1×`–`8×`), scrubber, same-circuit Driver & Session Compare support, on-demand button build + caching, ADR-042, and 7 tests in `tests/test_ghost_lap.py` (**360 tests across 38 modules**). |
 | **[11618b0](https://github.com/parekhrohan21/fastf1_pitwall/commit/11618b0)** / **[3d8e9fd](https://github.com/parekhrohan21/fastf1_pitwall/commit/3d8e9fd)** / **[7ae161b](https://github.com/parekhrohan21/fastf1_pitwall/commit/7ae161b)** / **[8791493](https://github.com/parekhrohan21/fastf1_pitwall/commit/8791493)** / **[ae5b557](https://github.com/parekhrohan21/fastf1_pitwall/commit/ae5b557)** | `docs(readme, app, charts, ui): final comment & ADR/test-count sync` | Documentation | Synced README counts (`41 ADRs`, `37 test modules`, `353 tests`), welcome-card note, and `#215` docs index; added step-by-step comments across `build_sc_slope_fig`, `_render_sc_impact_section`, and `app.py` (`_frag_sc_impact`, `_frag_championship`, Render flow, and PDF export ordering). |
