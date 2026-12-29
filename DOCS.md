@@ -994,7 +994,7 @@ The dashboard contains an automated unit testing suite targeting data-wrangling 
 
 ### Unit Tests (`pytest`)
 
-The tests reside in the `tests/` directory (400 tests across 43 modules):
+The tests reside in the `tests/` directory (402 tests across 43 modules):
 - `tests/__init__.py`: Package initialisation.
 - `tests/conftest.py`: Reusable `pytest` fixtures providing static mock `results` and `laps` DataFrames.
 - `tests/test_team_logo.py`: Every 2026 team has a white and a black logo address, 2024 and 2019–2023 use their own paths and names, and a team without a logo returns an empty string.
@@ -1092,7 +1092,8 @@ Run this after any significant change:
 - [ ] Track Map renders with speed colours, inputs map, corner analysis (4 subplots), race replay, and traction & exit profiles
 - [ ] Race Replay plays smoothly, follows a tapped car, and on a phone-width window shows the race order under the map without its own scroll bar
 - [ ] GitHub Pages app: opens a race, plays, and reopens it offline
-- [ ] On-board view: opens from the camera button and the driver card, follows another driver picked from the list, looks around on drag, goes through the pit lane, and Escape returns to the map at the earlier speed
+- [ ] Replay cameras: Map, On board, Battle and Corner open from the switch and with M, O, B and C; dragging looks around; Escape returns to the map at the earlier speed
+- [ ] Battle camera: tapping a driver changes the rival, **Closest** finds the tightest pair, and two cars far apart are shown on the map; Corner camera: the list and arrows change the corner
 - [ ] Ghost Lap Head-to-Head Animation builds on button press in Compare Mode (Driver Compare and same-circuit Session Compare), plays at 1×–8× with live gap/speed/gear HUD, and refuses cross-circuit comparisons
 - [ ] On a phone-width window (412 px), the sidebar closes after **Load Session(s)** and nothing scrolls sideways
 - [ ] Android app: connects to a server address, loads a race, downloads a CSV, keeps the page on rotation, opens other sites in the browser, and shows **Try again** when the server is stopped
@@ -1112,7 +1113,6 @@ Items agreed by the project owner as desirable but not yet implemented:
 | Priority | Feature | Technical notes |
 |---|---|---|
 | High | **Ultra-Light On-Demand Data & Cache Loader for 2D/3D Race Replays** ([#222](https://github.com/parekhrohan21/fastf1_pitwall/issues/222)) | Fetch only `SessionTime`, `X`, `Y`, `Z` and selected drivers/windows for replay, store pre-resampled `float32` grids under `./cache/replay_cache/`, avoid duplicating static track geometry per frame, and bound `st.session_state` memory. |
-| High | **Multi-Perspective Driver Camera Views for Race Replay** ([#221](https://github.com/parekhrohan21/fastf1_pitwall/issues/221)) | Switchable Overhead, Driver Chase / Follow-Cam, Head-to-Head Battle Cam, and Corner / Sector Focus views inside `_frag_track_map`. |
 | Medium | **Slick Modern Broadcast-Grade UI Polish** ([#220](https://github.com/parekhrohan21/fastf1_pitwall/issues/220)) | Broadcast-style dark/light visual refresh, tabular-nums alignment, sleek HUD cards, compact above-the-fold replay controls, and mobile polish in `src/ui/styles.py` / `components.py`. |
 | High | **Interactive 3D Race Replay with Elevation (`X/Y/Z`)** ([#219](https://github.com/parekhrohan21/fastf1_pitwall/issues/219)) | 3D circuit ribbon using OpenF1/FastF1 `X/Y/Z` coordinates (flat `Z=0` fallback), 2D/3D toggle, and switchable 3D camera presets (*Isometric*, *Helicopter*, *Driver Follow 3D*, *Free Orbit*). |
 | High | **Minimal Interactive Race Replay-First Layout with Menu-Driven Niche Datasets** ([#218](https://github.com/parekhrohan21/fastf1_pitwall/issues/218)) | Promote the Animated Race Replay & Circuit Map to the default hero stage and group specialist telemetry, strategy, corner-dynamics, and grid-matrix sections behind a categorised navigation menu rendered lazily on demand. |
@@ -1179,6 +1179,7 @@ Every resolved GitHub issue and pull request in the repository is logged below i
 > [!NOTE]
 > **GitHub ID Numbering**: GitHub utilizes a single, unified auto-incrementing ID counter for both **Issues** and **Pull Requests**. IDs between #85 and #100 (e.g. #86–#99) represent feature and documentation Pull Requests opened during development.
 
+- **Issue #221** (`feat: multi-perspective driver camera views for interactive Race Replay`): `VIEWS` in `web/replay.js` (map, on board, battle, corner) drawn by `web/onboard.js`: `battleEye` and `cornerEye` place the camera, `closest` picks the pair. Corner numbers come from MultiViewer: `scripts/build_replays.py` stores them in `index.json`, and `_replay_corners` supplies them to the dashboard.
 - **Issue #224** (`feat: Material Design web app on GitHub Pages with a smooth race replay, and an APK release`): `src/data/replay.py` packs a race into about 650 KB, from OpenF1 (`scripts/build_replays.py`) or a loaded session (`from_session`). `web/` holds the Pages app and the canvas player, which the dashboard embeds in place of `build_replay_fig` (5 s steps, first 42 minutes only). `src/ui/styles.py` gained a Material Design 3 layer (`_MD_DARK`, `_MD_LIGHT`, `_MD_RULES`, `_MD_LIGHT_FIXES`). `web/onboard.js` adds the on-board view and draws the cars. The Android app opens the Pages app by default and is released as `android-v1.0.0`. ADR-044, AGENT Decision #62.
 - **Commit `6827bf4`** (`fix: broken team logo in the driver banner`): `_team_logo(team, year, dark)` uses F1's current media path from 2024 (white or black logo by theme from 2025) and the old path for 2019–2023, from the `_TEAM_LOGOS` table. The banner draws the logo as a background image, so a missing file leaves only the team name.
 - **Issue #223, in progress** (`feat: Pit Wall as a hosted, installable web app and an Android app (APK)`): Manifest and icons served from `static/`, `.streamlit/config.toml`, `$PORT` and a health check in the Docker image, `render.yaml`, the phone sidebar closing after a load, the Android app in `android/`, and the `docker.yml` and `android.yml` workflows (commits `027fe53`, `c201f43`, `802d2bd`, `6e347c6`, `cf65e23`, `46ffe0a`, `fdde144`, `ba71578`). ADR-043, AGENT Decision #61.
