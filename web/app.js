@@ -83,7 +83,7 @@
       <section class="panel" id="p-replay" role="tabpanel" aria-labelledby="t-replay"></section>
       <section class="panel chart" id="p-laps" role="tabpanel" aria-labelledby="t-laps" hidden></section>
       <section class="panel chart" id="p-tyres" role="tabpanel" aria-labelledby="t-tyres" hidden></section>`;
-    player = R.mount(view.querySelector("#p-replay"), data, { autoplay: true, ripples: false });
+    player = R.mount(view.querySelector("#p-replay"), data, { autoplay: true, ripples: false, corners: r.corners || [] });
     const tabs = [...view.querySelectorAll("[role=tab]")], mark = view.querySelector(".tabs i");
     const slide = b => { mark.style.width = `${b.offsetWidth}px`; mark.style.transform = `translateX(${b.offsetLeft}px)`; };
     const build = { laps: () => lapChart(view.querySelector("#p-laps"), data), tyres: () => tyres(view.querySelector("#p-tyres"), data) };

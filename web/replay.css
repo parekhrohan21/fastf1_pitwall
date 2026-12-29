@@ -88,14 +88,28 @@
 
 .rp-onboard { position: relative; overflow: hidden; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 12px !important; border-radius: 20px; background: var(--md-primary) !important; color: var(--md-on-primary) !important; font-weight: 500 !important; }
 .rp-onboard svg { width: 20px; height: 20px; }
-/* On board: the scene is daylight in both themes, and the readings are on the wheel */
-.rp.onboard .rp-stage canvas { cursor: ew-resize; }
-.rp.onboard .rp-lap { padding: 2px 14px; border-radius: 12px; background: rgb(20 18 16 / 0.75); color: #fff; font-size: 22px; line-height: 32px; }
-.rp.onboard .rp-lap small { color: #d6c3b6; }
-.rp.onboard .rp-card { left: 16px; right: auto; top: 60px; bottom: auto; padding: 4px 4px 4px 12px; gap: 4px; border-left-width: 4px; border-radius: 12px; flex-wrap: nowrap; }
-.rp.onboard .rp-card h3 { font-size: 14px; }
-.rp.onboard .rp-card :is(p, dl, .rp-onboard) { display: none; }
-.rp.onboard .rp-card .rp-icon { position: static; width: 40px; height: 40px; }
+/* 3D views: the scene is daylight in both themes. On board, the readings are on the wheel */
+.rp.solid .rp-stage canvas { cursor: ew-resize; }
+.rp.solid .rp-lap { padding: 2px 14px; border-radius: 12px; background: rgb(20 18 16 / 0.75); color: #fff; font-size: 22px; line-height: 32px; }
+.rp.solid .rp-lap small { color: #d6c3b6; }
+.rp[data-view="onboard"] .rp-card { left: 16px; right: auto; top: 60px; bottom: auto; padding: 4px 4px 4px 12px; gap: 4px; border-left-width: 4px; border-radius: 12px; flex-wrap: nowrap; }
+.rp[data-view="onboard"] .rp-card h3 { font-size: 14px; }
+.rp[data-view="onboard"] .rp-card :is(p, dl, .rp-onboard) { display: none; }
+.rp[data-view="onboard"] .rp-card .rp-icon { position: static; width: 40px; height: 40px; }
+/* Battle and corner cards */
+.rp-side { border-left: 4px solid var(--c); padding-left: 10px; min-width: 84px; }
+.rp-side p, .rp-side h3 { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rp[data-view="battle"] .rp-card, .rp[data-view="corner"] .rp-card { border-left: 0; padding: 10px 8px 10px 16px; flex-wrap: nowrap; }
+.rp-gap { text-align: center; }
+.rp-gap b { display: block; font-size: 20px; line-height: 24px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.rp-gap svg { width: 120px; height: 28px; fill: none; stroke: var(--md-primary); stroke-width: 2; }
+.rp-gap polyline { vector-effect: non-scaling-stroke; }
+.rp-text { position: relative; overflow: hidden; height: 40px; padding: 0 12px !important; border-radius: 20px; color: var(--md-primary) !important; font-weight: 500 !important; }
+.rp-text:hover { background: color-mix(in srgb, var(--md-primary) 10%, transparent) !important; }
+.rp-pick { display: flex; align-items: center; }
+.rp-pick select { height: 40px; padding: 0 8px; border: 1px solid var(--md-outline); border-radius: 8px; background: var(--md-surface-high); color: inherit; font: inherit; font-weight: 500; }
+.rp-through dl { min-height: 38px; }
+.rp-through dd { min-width: 2.4em; }
 
 /* Controls */
 .rp-bar { grid-area: bar; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 8px 16px 12px; border-radius: 28px; background: var(--md-surface-container); }
@@ -115,12 +129,14 @@
 .rp-fill { left: 0; width: 100%; transform-origin: left; background: var(--md-primary); opacity: 0.55; height: 4px; top: 30px; border-radius: 2px; }
 .rp-thumb { position: absolute; top: 0; left: 0; width: 4px; height: 40px; margin-left: -2px; border-radius: 2px; background: var(--md-primary); pointer-events: none; will-change: transform; }
 .rp-line input:focus-visible ~ .rp-thumb { outline: 3px solid var(--md-primary); outline-offset: 3px; }
-.rp-speeds { display: flex; }
-.rp-speeds button { position: relative; overflow: hidden; min-width: 48px; height: 40px; padding: 0 10px; border: 1px solid var(--md-outline); margin-left: -1px; font-weight: 500; transition: background-color 0.2s; }
-.rp-speeds button:first-child { border-radius: 20px 0 0 20px; margin: 0; }
-.rp-speeds button:last-child { border-radius: 0 20px 20px 0; }
-.rp-speeds button:hover { background: color-mix(in srgb, var(--md-on-surface) 8%, transparent); }
-.rp-speeds button[aria-checked="true"] { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.rp-speeds, .rp-views { display: flex; }
+.rp-views { grid-column: 1 / -1; }
+.rp-views button { flex: 1; }
+:is(.rp-speeds, .rp-views) button { position: relative; overflow: hidden; min-width: 48px; height: 40px; padding: 0 10px; border: 1px solid var(--md-outline); margin-left: -1px; font-weight: 500; transition: background-color 0.2s; }
+:is(.rp-speeds, .rp-views) button:first-child { border-radius: 20px 0 0 20px; margin: 0; }
+:is(.rp-speeds, .rp-views) button:last-child { border-radius: 0 20px 20px 0; }
+:is(.rp-speeds, .rp-views) button:hover { background: color-mix(in srgb, var(--md-on-surface) 8%, transparent); }
+:is(.rp-speeds, .rp-views) button[aria-checked="true"] { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
 
 /* Running order */
 .rp-board { grid-area: board; position: relative; overflow: hidden auto; border-radius: 28px; background: var(--md-surface-container); padding: 8px; scrollbar-width: thin; }
@@ -156,6 +172,17 @@
   .rp-card dt { white-space: nowrap; }
   .rp-card dd { font-size: 15px; min-width: 0; }
   .rp-card .rp-icon { position: absolute; top: 2px; right: 4px; }
+  .rp:is([data-view="battle"], [data-view="corner"]) .rp-card { flex-wrap: wrap; gap: 2px 12px; padding: 8px 12px; justify-content: space-between; }
+  .rp[data-view="battle"] .rp-card { flex-wrap: nowrap; gap: 6px; padding: 8px; }
+  .rp-gap svg { width: 56px; }
+  .rp-gap b { font-size: 16px; }
+  .rp-side { min-width: 0; padding-left: 6px; }
+  .rp-side h3 { font-size: 14px; }
+  .rp-text { padding: 0 6px !important; }
+  .rp[data-view="battle"] .rp-card .rp-icon { position: static; width: 40px; height: 40px; flex: none; }
+  .rp-pick .rp-icon { position: static !important; }
+  .rp-through { flex: 1 0 100%; display: flex; align-items: center; gap: 12px; }
+  .rp-through dl { flex: 1 !important; }
   .rp-card .rp-onboard { order: 1; margin: 0 44px 0 auto; }
   .rp-card dl { order: 2; }
 }

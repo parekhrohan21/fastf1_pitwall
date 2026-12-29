@@ -4,7 +4,7 @@
  * the on-board view). File format: src/data/replay.py.
  *
  *   const data = await PitWallReplay.decode(arrayBuffer);
- *   const player = PitWallReplay.mount(element, data, { autoplay: true });
+ *   const player = PitWallReplay.mount(element, data, { autoplay: true, corners: [[1, "", x, y], ...] });
  *   player.destroy();
  */
 const PitWallReplay = (() => {
@@ -14,6 +14,7 @@ const PitWallReplay = (() => {
   const TYRES = { S: "#e53935", M: "#fbc02d", H: "#9e9e9e", I: "#43a047", W: "#1e88e5" };
   const TYRE_NAMES = { S: "Soft", M: "Medium", H: "Hard", I: "Intermediate", W: "Wet" };
   const FLAGS = { SC: "Safety Car", VSC: "Virtual Safety Car", RED: "Red flag" };
+  const VIEWS = { map: "Map", onboard: "On board", battle: "Battle", corner: "Corner" };
   const ICONS = {
     play: "M8 5v14l11-7z", pause: "M6 19h4V5H6zm8-14v14h4V5z",
     prev: "M6 6h2v12H6zm3.5 6 8.5 6V6z", next: "M6 18l8.5-6L6 6zm10-12v12h2V6z",
@@ -85,6 +86,8 @@ const PitWallReplay = (() => {
     const laps = Math.max(1, ...D.flatMap(d => d.laps.length ? [d.laps[d.laps.length - 1][0]] : []));
     const dt = data.dt, last = data.n - 1, isRace = data.race !== false;     // false: practice and qualifying
 
+    const corners = opts.corners || [];     // official corners: [number, letter, x, y]
+
     const root = document.createElement("div");
     root.className = "rp";
     root.innerHTML = `
@@ -93,13 +96,14 @@ const PitWallReplay = (() => {
         <div class="rp-top"><div class="rp-lap" aria-live="off"></div><div class="rp-flag" role="status"></div></div>
         <div class="rp-tools">
           <button class="rp-icon" data-do="fit" aria-label="Show the whole circuit" title="Show the whole circuit">${icon("fit")}</button>
-          <button class="rp-icon" data-do="onboard" aria-label="On-board view" title="On-board view" aria-pressed="false">${icon("onboard")}</button>
           <button class="rp-icon" data-do="label" aria-label="Driver names" title="Driver names" aria-pressed="true">${icon("label")}</button>
           <button class="rp-icon" data-do="full" aria-label="Full screen" title="Full screen">${icon("full")}</button>
         </div>
         <section class="rp-card" aria-label="Selected driver"></section>
       </div>
       <div class="rp-bar">
+        <div class="rp-views" role="radiogroup" aria-label="Camera">${Object.entries(VIEWS).filter(([v]) => v !== "corner" || corners.length).map(([v, name]) =>
+          `<button role="radio" data-view="${v}">${name}</button>`).join("")}</div>
         <div class="rp-buttons">
           <button class="rp-play" data-do="play" aria-label="Play" aria-pressed="false">${icon("play")}</button>
           <button class="rp-icon" data-do="prev" aria-label="Previous lap" title="Previous lap">${icon("prev")}</button>
@@ -127,7 +131,8 @@ const PitWallReplay = (() => {
     let frame = 0, lastNow = 0, lastBoard = -1e9, dirty = true, dead = false;
     const xy = D.map(() => ({ x: 0, y: 0, on: false, v: 0, h: null }));     // h: direction of travel, radians
     const scene = PitWallOnboard.create(data);
-    let onboard = false, look = 0, view = null, mapSpeed = 0;     // view: the driver's eased heading
+    let view = "map", rival = -1, corner = 0;       // rival: the other car of the battle camera
+    let look = 0, eased = null, mapSpeed = 0, solid = false, middle = 0.44;      // eased: camera values that ease; solid: drawing in 3D
     const colourOf = D.map(d => /^#[0-9a-f]{6}$/i.test(d.colour) ? d.colour : "#888888");
     const place = D.map(() => 0);
     const pits = D.map((_, i) => data.pits.filter(p => p[1] === i).map(p => [p[0], p[2]]));
@@ -216,7 +221,7 @@ const PitWallReplay = (() => {
       b.className = "rp-row";
       b.innerHTML = `<span class="p"></span><span class="c" style="background:${esc(d.colour)}"></span><b>${esc(d.code)}</b><span class="g"></span><span class="rp-tyre"></span>`;
       b.title = `${d.name}, ${d.team}`;
-      b.onclick = () => select(selected === k ? -1 : k);
+      b.onclick = () => select(selected === k && view !== "battle" ? -1 : k);
       $(".rp-rows").append(b);
       return { b, p: b.children[0], g: b.children[3], t: b.children[4], at: -1 };
     });
@@ -237,7 +242,7 @@ const PitWallReplay = (() => {
         }
         r.b.style.transform = `translateY(${i * rowH}px)`;
         r.b.classList.toggle("out", out);
-        r.b.setAttribute("aria-pressed", k === selected);
+        r.b.setAttribute("aria-pressed", k === selected || (view === "battle" && k === rival));
         set(r.p, out ? "" : String(i + 1));
         set(r.g, out ? "Out" : inPit(k) ? "In pit" : i === 0 && place[k] < 99 ? (isRace ? "Leader" : "Fastest") : gapText(gap(k)));
         set(r.t, ty ? ty.code : "");
@@ -251,47 +256,135 @@ const PitWallReplay = (() => {
       if (fl) { chip.dataset.kind = fl[2]; set(chip, FLAGS[fl[2]]); }
       set($(".rp-clock"), `${clock(t)} / ${clock(end)}`);
       slider.setAttribute("aria-valuetext", `${clock(t)}, lap ${lap}`);
-      if (selected >= 0) detail(list);
+      if (card.classList.contains("on")) detail(list);
+      // The 3D picture is centred on the part the card leaves free
+      middle = clamp((H - (view === "map" ? 0 : card.offsetHeight)) / 2 / H, 0.25, 0.5);
     }
+    const speedText = k => xy[k].v == null || isOut(D[k]) ? "–" : `${Math.round(xy[k].v)}`;
+    const tyreText = k => { const ty = tyre(D[k]); return ty ? `${ty.code} · ${ty.age}` : "–"; };
+    const put = (key, text) => { const n = card.querySelector(`[data-v="${key}"]`); if (n) set(n, text); };
     function detail(list) {
-      const d = D[selected], i = list.indexOf(selected), out = isOut(d), li = before(d.laps, Math.max(t, 0), 1);
-      const done = li > 0 ? d.laps[li - 1][2] : null, ty = tyre(d);
-      const v = { pos: out ? "Out" : `P${i + 1}`, speed: out || xy[selected].v == null ? "–" : `${Math.round(xy[selected].v)}`, last: lapTime(done),
-        ahead: gapAhead(selected, list) || "–",
-        tyre: ty ? `${ty.code} · ${ty.age}` : "–" };
-      for (const key in v) set(card.querySelector(`[data-v=${key}]`), v[key]);
+      if (view === "battle") return battleDetail(list);
+      if (view === "corner") return cornerDetail();
+      const d = D[selected], out = isOut(d), li = before(d.laps, Math.max(t, 0), 1), ty = tyre(d);
+      put("pos", out ? "Out" : `P${list.indexOf(selected) + 1}`); put("speed", speedText(selected));
+      put("last", lapTime(li > 0 ? d.laps[li - 1][2] : null)); put("ahead", gapAhead(selected, list) || "–"); put("tyre", tyreText(selected));
       card.querySelector("[data-v=tyre]").title = ty ? `${TYRE_NAMES[ty.code] || "Unknown"}, ${ty.age} laps old` : "";
     }
-    function select(k) {
-      selected = k;
-      follow = k >= 0;
-      card.classList.toggle("on", k >= 0);
-      if (k >= 0) {
-        const d = D[k];
-        card.style.setProperty("--c", d.colour);
+    /** Seconds between two cars at time `at`, or null. */
+    function apart(a, b, at) {
+      if (!data.gaps) return null;
+      const i = Math.floor(at / data.gaps.dt), p = data.gaps.v[a][i], q = data.gaps.v[b][i];
+      return p == null || q == null || p < 0 || q < 0 ? null : Math.abs(p - q) / 100;
+    }
+    function battleDetail(list) {
+      for (const [n, k] of [selected, rival].entries()) {
+        put(`pos${n}`, isOut(D[k]) ? "Out" : `P${list.indexOf(k) + 1}`); put(`speed${n}`, `${speedText(k)} km/h`); put(`tyre${n}`, tyreText(k));
+      }
+      // The gap over the last two minutes
+      const dt = data.gaps ? data.gaps.dt : 4, past = [];
+      for (let i = 30; i >= 0; i--) { const g = t - i * dt < 0 ? null : apart(selected, rival, t - i * dt); if (g != null) past.push([30 - i, g]); }
+      const now = past.length && past[past.length - 1][0] > 27 ? past[past.length - 1][1] : null;
+      put("gap", now == null ? "–" : `${now.toFixed(1)} s`);
+      const max = Math.max(1, ...past.map(p => p[1]));
+      card.querySelector("polyline").setAttribute("points", past.map(([x, g]) => `${x * 4},${(30 - g / max * 28).toFixed(1)}`).join(" "));
+    }
+    /** The last cars through this corner, with their speed at it. */
+    function cornerDetail() {
+      const [, , cx, cy] = corners[corner], s = Math.min(Math.floor((t - t0) / dt), last), seen = [];
+      D.forEach((d, k) => {
+        if (isOut(d)) return;
+        for (let i = s - 1; i > Math.max(1, s - 60 / dt); i--) {
+          const off = j => d.x[j] === EMPTY ? 1e9 : Math.hypot(d.x[j] - cx, d.y[j] - cy);
+          if (off(i) < 400 && off(i) <= off(i - 1) && off(i) < off(i + 1)) {
+            seen.push([i, k, Math.hypot(d.x[i + 1] - d.x[i - 1], d.y[i + 1] - d.y[i - 1]) / 10 / (2 * dt) * 3.6]);
+            break;
+          }
+        }
+      });
+      const html = seen.sort((a, b) => b[0] - a[0]).slice(0, 4).map(([, k, v]) => `<div><dt>${esc(D[k].code)}</dt><dd>${Math.round(v)}</dd></div>`).join("");
+      const dl = card.querySelector("dl");
+      if (dl.innerHTML !== html) dl.innerHTML = html;
+    }
+
+    const cornerName = c => `${c[0]}${c[1]}`;
+    /** Fill the card for the current view. */
+    function fillCard() {
+      const close = (action, name) => `<button class="rp-icon" data-do="${action}" aria-label="${name}">${icon("close")}</button>`;
+      const on = selected >= 0 || view === "corner";
+      card.classList.toggle("on", on);
+      if (!on) return;
+      card.style.setProperty("--c", selected >= 0 ? D[selected].colour : "var(--md-primary)");
+      card.setAttribute("aria-label", view === "corner" ? "Corner camera" : view === "battle" ? "Battle" : "Selected driver");
+      if (view === "battle") {
+        const side = n => { const d = D[n ? rival : selected]; return `<div class="rp-side" style="--c:${esc(d.colour)}"><h3>${esc(d.code)} <span data-v="pos${n}"></span></h3><p data-v="speed${n}"></p><p data-v="tyre${n}"></p></div>`; };
+        card.innerHTML = `${side(0)}<div class="rp-gap"><b data-v="gap"></b><svg viewBox="0 0 120 32" preserveAspectRatio="none" role="img" aria-label="Gap over the last two minutes"><polyline/></svg></div>${side(1)}
+          <button class="rp-text" data-do="closest" title="Switch to the closest cars on track now">Closest</button>${close("map", "Close battle camera")}`;
+      } else if (view === "corner") {
+        card.innerHTML = `<div class="rp-pick"><button class="rp-icon" data-do="cornerback" aria-label="Previous corner">${icon("prev")}</button>
+          <select aria-label="Corner">${corners.map((c, i) => `<option value="${i}"${i === corner ? " selected" : ""}>Turn ${esc(cornerName(c))}</option>`).join("")}</select>
+          <button class="rp-icon" data-do="cornernext" aria-label="Next corner">${icon("next")}</button></div>
+          <div class="rp-through"><p>Last through, km/h</p><dl></dl></div>${close("map", "Close corner camera")}`;
+        card.querySelector("select").onchange = e => toCorner(Number(e.target.value));
+      } else {
+        const d = D[selected];
         card.innerHTML = `<div><h3>${esc(d.name)}</h3><p>${esc(d.team)}</p></div><dl>
           <div><dt>Position</dt><dd data-v="pos"></dd></div><div><dt>km/h</dt><dd data-v="speed"></dd></div>
           <div><dt>Ahead</dt><dd data-v="ahead"></dd></div><div><dt>Last lap</dt><dd data-v="last"></dd></div>
           <div><dt>Tyre, laps</dt><dd data-v="tyre"></dd></div></dl>
-          <button class="rp-onboard" data-do="onboard">${icon("onboard")}On board</button>
-          <button class="rp-icon" data-do="unselect" aria-label="Stop following">${icon("close")}</button>`;
-        goal.zoom = Math.max(goal.zoom, 2.6);
-      } else { setOnboard(false); fit(); }
-      view = null; look = 0;
-      bands(); redraw();
+          <button class="rp-onboard" data-do="onboard">${icon("onboard")}On board</button>${close("unselect", "Stop following")}`;
+      }
     }
-    /** On-board view of the selected driver, or of the leader when nobody is selected. */
-    function setOnboard(on) {
-      if (on === onboard) return;
-      if (on && selected < 0) select(order()[0]);
-      onboard = on; view = null; look = 0;
-      root.classList.toggle("onboard", on);
-      $(".rp-tools [data-do=onboard]").setAttribute("aria-pressed", on);
-      canvas.setAttribute("aria-label", on ? "The track from the driver's seat" : "Circuit map with the position of every car");
-      if (on) { mapSpeed = speed; setSpeed(1); }            // real time: 10x is a blur from the cockpit
-      else { follow = selected >= 0; if (speed === 1) setSpeed(mapSpeed); }
+    function select(k) {
+      if (view === "battle" && k >= 0) {        // picking a car changes who is being fought
+        if (k === rival) [selected, rival] = [rival, selected];
+        else if (k !== selected) rival = k;
+      } else {
+        selected = k;
+        if (k < 0 && (view === "onboard" || view === "battle")) return setView("map");
+      }
+      follow = view === "map" && selected >= 0;
+      if (view === "map") { if (follow) goal.zoom = Math.max(goal.zoom, 2.6); else fit(); }
+      eased = null; look = 0;
+      fillCard(); bands(); redraw();
+    }
+    /** The two cars closest together on track now; with `k`, the car closest to `k`. */
+    function closest(k = -1) {
+      const list = order().filter(i => !isOut(D[i]) && xy[i].on);
+      let best = null, near = Infinity;
+      for (let i = 1; i < list.length; i++) for (let j = isRace ? i - 1 : 0; j < i; j++) {     // in a race only neighbours fight: the rest is lapped traffic
+        const a = list[j], b = list[i];
+        if (k >= 0 && a !== k && b !== k) continue;
+        const far = (isRace && t > 0 ? apart(a, b, t) : null) ?? Math.hypot(xy[a].x - xy[b].x, xy[a].y - xy[b].y) / 600;
+        const cost = far + (inPit(a) || inPit(b) ? 1e5 : 0);
+        if (cost < near) { near = cost; best = [b, a]; }
+      }
+      return best;
+    }
+    function toBattle(pair) {
+      if (pair) [selected, rival] = pair;
+      else { selected = Math.max(selected, 0); rival = selected ? 0 : 1; }       // hardly anyone left on track
+    }
+    function toCorner(i) { corner = (i + corners.length) % corners.length; look = 0; eased = null; fillCard(); redraw(); }
+    /** Camera: "map", "onboard" (selected driver, or the leader), "battle" (two cars) or "corner". */
+    function setView(to) {
+      if (to === view || !VIEWS[to] || (to === "corner" && !corners.length) || (to === "battle" && D.length < 2)) return;
+      const from = view;
+      locate();
+      if (to === "onboard" && selected < 0) selected = order()[0];
+      if (to === "battle") { const p = closest(selected); toBattle(p && selected >= 0 && p[1] === selected ? [p[1], p[0]] : p); }
+      if (to === "corner") {        // the next one the followed car, or the leader, comes to
+        const k = selected >= 0 ? selected : order()[0], at = p => scene.along(p[0] / 10, p[1] / 10), me = at([xy[k].x, xy[k].y]);
+        let near = Infinity;
+        corners.forEach((c, i) => { const ahead = at([c[2], c[3]]) - me, d = ahead < 0 ? ahead + scene.track.n : ahead; if (d < near) { near = d; corner = i; } });
+      }
+      view = to; eased = null; look = 0;
+      if (from === "map") { mapSpeed = speed; setSpeed(1); }        // real time: 10x is a blur up close
+      if (to === "map") { if (speed === 1) setSpeed(mapSpeed); follow = selected >= 0; if (!follow) fit(); else goal.zoom = Math.max(goal.zoom, 2.6); } else follow = false;
+      root.dataset.view = to;
+      root.querySelectorAll("button[data-view]").forEach(b => { b.setAttribute("aria-checked", b.dataset.view === to); b.tabIndex = b.dataset.view === to ? 0 : -1; });
       if (!calm) canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 350, easing: "ease-out" });
-      redraw();
+      fillCard(); bands(); redraw();
     }
     function fit() { follow = false; goal.x = mid.x; goal.y = mid.y; goal.zoom = 1; dirty = true; }
 
@@ -303,32 +396,51 @@ const PitWallReplay = (() => {
     }
 
     // ── Drawing ──
-    function drawOnboard(ease) {
+    /** Where the 3D camera is, or null when this view is drawn on the map. */
+    function camera(cars, ease) {
+      if (view === "onboard") {
+        if (!xy[selected].on) return null;
+        const me = cars[selected], pit = inPit(selected), aim = xy[selected].still ? me.h : scene.roadHeading(me, pit);
+        eased = { h: eased ? eased.h + PitWallOnboard.turn(aim - eased.h) * ease(10 + rate * 4) : aim };
+        me.h = eased.h;
+        const list = order(), v = xy[selected].v;
+        return { me: selected, inPit: pit, moving: v > 8, dash: { pos: isOut(D[selected]) ? "Out" : `P${list.indexOf(selected) + 1}`, speed: v == null ? "–" : String(Math.round(v)), gap: gapAhead(selected, list) } };
+      }
+      if (view === "corner") return { me: -1, eye: scene.cornerEye(corners[corner][2] / 10, corners[corner][3] / 10), middle };
+      if (view !== "battle" || !xy[selected].on || !xy[rival].on) return null;
+      const b = scene.battleEye(cars[selected], cars[rival]);
+      if (b.apart > (eased ? 340 : 300)) return null;       // too far apart for one picture: both on the map instead
+      if (!eased) eased = { ...b };
+      const e = ease(4 + rate * 3);
+      eased.h += PitWallOnboard.turn(b.h - eased.h) * e; eased.back += (b.back - eased.back) * e; eased.z += (b.z - eased.z) * e;
+      const h = eased.h - look;       // dragging walks the camera around the two cars
+      return { me: -1, turned: true, middle, eye: { x: b.x - Math.cos(h) * eased.back, y: b.y - Math.sin(h) * eased.back, z: eased.z, h, pitch: Math.atan2(eased.z, eased.back) } };
+    }
+    /** Draw the 3D view. False when this view has to be drawn on the map. */
+    function drawScene(ease) {
       const cars = D.map((d, i) => ({ x: xy[i].x / 10, y: xy[i].y / 10, h: xy[i].h, on: xy[i].on, colour: colourOf[i], code: d.code, tyre: TYRES[(tyre(d) || {}).code] || "#888888" }));
-      const me = cars[selected], v = xy[selected].v, pit = inPit(selected), aim = xy[selected].still ? me.h : scene.roadHeading(me, pit);
-      view = view == null ? aim : view + PitWallOnboard.turn(aim - view) * ease;
-      me.h = view;
-      const list = order();
-      scene.draw(ctx, W, H, { me: selected, cars, inPit: pit, look, labels, moving: v > 8, dash: {
-        pos: isOut(D[selected]) ? "Out" : `P${list.indexOf(selected) + 1}`, speed: v == null ? "–" : String(Math.round(v)),
-        gap: gapAhead(selected, list) } });
-      // Small map, with this car in the theme colour
+      const c = camera(cars, ease);
+      if (solid !== !!c) { solid = !!c; root.classList.toggle("solid", solid); if (!c) eased = null; }
+      if (!c) return false;
+      scene.draw(ctx, W, H, { cars, labels, look: c.turned ? 0 : look, ...c });
+      // Small map, with the cars in question larger
+      const mine = j => (view !== "corner" && j === selected) || (view === "battle" && j === rival);
       const m = Math.min(110, W * 0.26), k = m / Math.max(bw, bh);
       ctx.save();
-      ctx.translate(20 + m / 2, 118 + m / 2); ctx.scale(k, k); ctx.translate(-mid.x, mid.y);
+      ctx.translate(20 + m / 2, (view === "onboard" ? 118 : 68) + m / 2); ctx.scale(k, k); ctx.translate(-mid.x, mid.y);
       ctx.lineJoin = "round"; ctx.strokeStyle = "rgb(20 18 16 / 0.75)"; ctx.lineWidth = 7 / k; ctx.stroke(path);
       ctx.strokeStyle = "#fff"; ctx.lineWidth = 2 / k; ctx.stroke(path);
-      for (const j of D.map((_, n) => n).sort((p, q) => (p === selected) - (q === selected))) {
-        if (!xy[j].on || isOut(D[j])) continue;
-        ctx.fillStyle = "#141210"; ctx.beginPath(); ctx.arc(xy[j].x, -xy[j].y, (j === selected ? 7 : 4) / k, 0, 7); ctx.fill();
-        ctx.fillStyle = colourOf[j]; ctx.beginPath(); ctx.arc(xy[j].x, -xy[j].y, (j === selected ? 5 : 3) / k, 0, 7); ctx.fill();
-      }
+      const dot = (x, y, r, colour) => { ctx.fillStyle = "#141210"; ctx.beginPath(); ctx.arc(x, -y, (r + 2) / k, 0, 7); ctx.fill(); ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(x, -y, r / k, 0, 7); ctx.fill(); };
+      if (view === "corner") dot(corners[corner][2], corners[corner][3], 7, "#fff");
+      for (const j of D.map((_, n) => n).sort((p, q) => mine(p) - mine(q))) if (xy[j].on && !isOut(D[j])) dot(xy[j].x, xy[j].y, mine(j) ? 5 : view === "corner" ? 2 : 3, colourOf[j]);
       ctx.restore();
+      return true;
     }
     function draw(ease) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
-      if (onboard && xy[selected].on) return drawOnboard(ease);
+      if (view !== "map" && drawScene(ease)) return;
+      if (view === "map" && solid) { solid = false; root.classList.remove("solid"); }
       const k = base * cam.zoom, thick = clamp(9 * Math.sqrt(cam.zoom), 9, 26);
       ctx.save();
       ctx.translate(W / 2, H / 2);
@@ -345,14 +457,15 @@ const PitWallReplay = (() => {
       const [ax, ay] = toScreen(...track[0]), [bx, by] = toScreen(...track[2]), a = Math.atan2(by - ay, bx - ax);
       ctx.save(); ctx.translate(ax, ay); ctx.rotate(a); ctx.fillStyle = colours.text; ctx.fillRect(-1.5, -thick * 0.9, 3, thick * 1.8); ctx.restore();
 
-      const s = clamp((t - t0) / dt, 0, last), list = D.map((_, i) => i).sort((p, q) => (p === selected) - (q === selected) || place[q] - place[p]);
+      const s = clamp((t - t0) / dt, 0, last), first = i => (i === selected ? 2 : view === "battle" && i === rival ? 1 : 0);
+      const list = D.map((_, i) => i).sort((p, q) => first(p) - first(q) || place[q] - place[p]);
       // Cars are drawn larger than life until the map is zoomed in far enough
       const size = clamp(6.5 * Math.pow(cam.zoom, 0.35), 6.5, 13), names = [];
       for (const i of list) {
         const p = xy[i], d = D[i];
         if (!p.on) continue;
         const [x, y] = toScreen(p.x, p.y);
-        const out = isOut(d), sel = i === selected;
+        const out = isOut(d), sel = i === selected || (view === "battle" && i === rival);
         if (x < -80 || y < -80 || x > W + 80 || y > H + 80) continue;
         ctx.globalAlpha = out ? 0.3 : selected >= 0 && !sel ? 0.8 : 1;
         if (!out) {     // trail: the last 2.5 s
@@ -404,13 +517,21 @@ const PitWallReplay = (() => {
         t += rate * step; dirty = true;
         if (t >= end) { t = end; rate = 0; play(false); }
       }
+      if (view === "battle" && !solid) {        // both cars on the map, as close as they fit
+        locate();
+        const a = xy[selected], b = xy[rival];
+        if (a.on && b.on) {
+          goal.x = (a.x + b.x) / 2; goal.y = (a.y + b.y) / 2;
+          goal.zoom = clamp(Math.min(W, H) * 0.5 / (Math.hypot(a.x - b.x, a.y - b.y) * base), 1, 6);
+        }
+      }
       if (follow && selected >= 0) {
         locate();
         if (xy[selected].on) { goal.x = xy[selected].x; goal.y = xy[selected].y; }
       }
       const away = Math.abs(goal.x - cam.x) + Math.abs(goal.y - cam.y) + Math.abs(goal.zoom - cam.zoom) * 500;
       if (away > 0.5) {
-        const e = ease(follow ? 9 + rate * 1.5 : 7);    // keeps up at 60x
+        const e = ease(follow || view === "battle" ? 9 + rate * 1.5 : 7);    // keeps up at 60x
         cam.x += (goal.x - cam.x) * e; cam.y += (goal.y - cam.y) * e; cam.zoom += (goal.zoom - cam.zoom) * e;
         dirty = true;
       }
@@ -420,7 +541,7 @@ const PitWallReplay = (() => {
       locate();
       if (now - lastBoard > 200) { lastBoard = now; board(); }
       else if (!rate) dirty = true;         // finish with an up-to-date board
-      draw(ease(10 + rate * 4)); timeline();
+      draw(ease); timeline();
     }
     function play(on) {
       if (on && t >= end - 0.5) t = 0;
@@ -448,8 +569,9 @@ const PitWallReplay = (() => {
 
     // ── Input ──
     const actions = {
-      onboard: () => setOnboard(!onboard),
-      play: () => play(!playing), prev: () => lapJump(-1), next: () => lapJump(1), fit: () => (selected >= 0 ? select(-1) : fit()), unselect: () => select(-1),
+      onboard: () => setView("onboard"), map: () => setView("map"), closest: () => { locate(); toBattle(closest()); eased = null; look = 0; fillCard(); bands(); redraw(); },
+      cornerback: () => toCorner(corner - 1), cornernext: () => toCorner(corner + 1),
+      play: () => play(!playing), prev: () => lapJump(-1), next: () => lapJump(1), fit: () => { if (view !== "map") setView("map"); select(-1); }, unselect: () => select(-1),
       label: b => { labels = !labels; b.setAttribute("aria-pressed", labels); dirty = true; },
       full: () => document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen().catch(() => {}),
     };
@@ -457,21 +579,25 @@ const PitWallReplay = (() => {
       const b = e.target.closest("button");
       if (!b) return;
       if (b.dataset.speed) setSpeed(Number(b.dataset.speed));
+      else if (b.dataset.view) setView(b.dataset.view);
       else if (b.dataset.do) actions[b.dataset.do](b);
     });
     slider.addEventListener("input", () => seek(Number(slider.value)));
     function keys(e) {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input[type=text], dialog")) return;
-      const radio = e.target.closest("[data-speed]");
+      if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input[type=text], select, dialog")) return;
+      const radio = e.target.closest("[data-speed]"), camera = e.target.closest("button[data-view]");
       if (radio && /^Arrow/.test(e.key)) {
         const i = clamp(SPEEDS.indexOf(speed) + (e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : -1), 0, SPEEDS.length - 1);
         setSpeed(SPEEDS[i]); root.querySelector(`[data-speed="${speed}"]`).focus();
+      } else if (camera && /^Arrow/.test(e.key)) {
+        const all = [...root.querySelectorAll("button[data-view]")], b = all[clamp(all.indexOf(camera) + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1), 0, all.length - 1)];
+        setView(b.dataset.view); b.focus();
       } else if (e.key === " " && !e.target.closest("button")) play(!playing);
       else if (e.key === "ArrowRight" && e.target !== slider) seek(t + 10);
       else if (e.key === "ArrowLeft" && e.target !== slider) seek(t - 10);
-      else if (e.key === "Escape" && onboard) setOnboard(false);
+      else if (e.key === "Escape" && view !== "map") setView("map");
       else if (e.key === "Escape" && selected >= 0) select(-1);
-      else if (e.key === "o") setOnboard(!onboard);
+      else if ({ m: 1, o: 1, b: 1, c: 1 }[e.key]) setView({ m: "map", o: "onboard", b: "battle", c: "corner" }[e.key]);
       else return;
       e.preventDefault();
     }
@@ -481,7 +607,7 @@ const PitWallReplay = (() => {
     const fingers = new Map();
     let moved = 0, pinch = 0;
     function zoomAt(px, py, factor) {
-      if (onboard) return;
+      if (view !== "map") return;
       const z = clamp(goal.zoom * factor, 1, 14);
       if (!follow) {
         const [dx, dy] = toWorldDelta(px - W / 2, py - H / 2), k = 1 - goal.zoom / z;
@@ -502,7 +628,7 @@ const PitWallReplay = (() => {
       if (fingers.size === 1) {
         moved += Math.hypot(now[0] - old[0], now[1] - old[1]);
         if (moved < 6) return;
-        if (onboard) { look = clamp(look - (now[0] - old[0]) / W * 2, -1.3, 1.3); dirty = true; return; }     // look around
+        if (view !== "map") { if (solid) look = clamp(look - (now[0] - old[0]) / W * 2, -1.3, 1.3); dirty = true; return; }     // look around
         follow = false;
         const [dx, dy] = toWorldDelta(now[0] - old[0], now[1] - old[1]);
         goal.x = clamp(goal.x - dx, box[0], box[1]); goal.y = clamp(goal.y - dy, box[2], box[3]);
@@ -516,7 +642,7 @@ const PitWallReplay = (() => {
     const up = e => {
       const p = fingers.get(e.pointerId);
       fingers.delete(e.pointerId); pinch = 0;
-      if (!p || onboard || moved >= 6 || e.type !== "pointerup") return;
+      if (!p || view !== "map" || moved >= 6 || e.type !== "pointerup") return;
       let best = -1, near = 26;
       xy.forEach((c, i) => { if (!c.on) return; const [x, y] = toScreen(c.x, c.y), d = Math.hypot(x - p[0], y - p[1]); if (d < near) { near = d; best = i; } });
       if (best >= 0) select(best === selected ? -1 : best);
@@ -529,14 +655,16 @@ const PitWallReplay = (() => {
     const themes = new MutationObserver(theme);
     themes.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     if (opts.ripples !== false) ripples(root);
+    root.dataset.view = view;
+    root.querySelectorAll("button[data-view]").forEach((b, i) => { b.setAttribute("aria-checked", !i); b.tabIndex = i ? -1 : 0; });
     theme(); resize(); setSpeed(speed); bands();
     lastNow = performance.now();
     frame = requestAnimationFrame(tick);
     if (opts.autoplay && !calm) play(true);
 
     return {
-      seek, select, play, setSpeed, setOnboard,
-      get onboard() { return onboard; },
+      seek, select, play, setSpeed, setView,
+      get view() { return view; }, get rival() { return rival; },
       get time() { return t; }, get playing() { return playing; }, get selected() { return selected; },
       destroy() {
         dead = true;

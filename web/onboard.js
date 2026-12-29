@@ -1,6 +1,6 @@
 /*
- * The on-board (first-person) view and the car shapes of the replay player. No libraries: a small
- * 3D projection drawn on the same 2D canvas. Loaded before replay.js.
+ * The 3D views of the replay player (on board, battle and corner cameras) and its car shapes. No
+ * libraries: a small 3D projection drawn on the same 2D canvas. Loaded before replay.js.
  *
  * What is real: every car's position, the shape of the circuit and pit lane, and the readings on
  * the wheel. What is not in the data and only drawn: hills (the ground is flat), track width,
@@ -154,20 +154,25 @@ const PitWallOnboard = (() => {
     }
 
     /**
-     * Draw what the driver of car `me` sees. `cars`: {x, y, h, on, colour, code, tyre} in metres and
-     * radians. `dash`: {pos, speed, gap, lap} for the wheel. `look`: the head turned, in radians.
+     * Draw the scene. `cars`: {x, y, h, on, colour, code, tyre} in metres and radians. The camera is
+     * the driver of car `me`, or `eye` {x, y, z, h, pitch} when `me` is -1. `dash`: {pos, speed, gap}
+     * for the steering wheel. `look`: the camera turned, in radians. `middle`: where the camera's
+     * centre line sits, from the top of the picture (0-1). `lens`: 1 is normal, more is closer.
      */
-    function draw(ctx, W, H, { me, cars, inPit, look = 0, labels, dash, moving }) {
-      const car = cars[me], path = inPit && pit ? pit : track;
-      const s0 = nearest(path, car.x, car.y, Math.cos(car.h), Math.sin(car.h));
-      const steer = moving ? clamp(bendAt(path, s0 + 2) * 30, -1.5, 1.5) : 0;
-      const h = car.h - look, fx = Math.cos(h), fy = Math.sin(h);
-      const ex = car.x + Math.cos(car.h) * EYE.x, ey = car.y + Math.sin(car.h) * EYE.x;
-      const F = Math.max(W * 0.62, H * 0.75), horizon = H * 0.44;
+    function draw(ctx, W, H, { me, eye, cars, inPit, look = 0, labels, dash, moving, middle = 0.44, lens = 1 }) {
+      const own = me >= 0, car = own ? cars[me] : null, path = inPit && pit ? pit : track;
+      const steer = own && moving ? clamp(bendAt(path, nearest(path, car.x, car.y, Math.cos(car.h), Math.sin(car.h)) + 2) * 30, -1.5, 1.5) : 0;
+      if (own) eye = { x: car.x + Math.cos(car.h) * EYE.x, y: car.y + Math.sin(car.h) * EYE.x, z: EYE.z, h: car.h, pitch: 0 };
+      const h = eye.h - look, fx = Math.cos(h), fy = Math.sin(h), ex = eye.x, ey = eye.y, ez = eye.z;
+      const F = Math.max(W * 0.62, H * 0.75) * lens, cy = H * middle, cp = Math.cos(eye.pitch), sp = Math.sin(eye.pitch);
+      const horizon = cy - F * sp / cp;        // the camera points down by `pitch`
 
-      // World -> camera [right, up, forward] -> screen, cutting off what is behind the driver
-      const cam = p => { const dx = p[0] - ex, dy = p[1] - ey; return [dx * fy - dy * fx, (p[2] || 0) - EYE.z, dx * fx + dy * fy]; };
-      const put = c => [W / 2 + F * c[0] / c[2], horizon - F * c[1] / c[2]];
+      // World -> camera [right, up, forward] -> screen, cutting off what is behind the camera
+      const cam = p => {
+        const dx = p[0] - ex, dy = p[1] - ey, f = dx * fx + dy * fy, u = (p[2] || 0) - ez;
+        return [dx * fy - dy * fx, u * cp + f * sp, f * cp - u * sp];
+      };
+      const put = c => [W / 2 + F * c[0] / c[2], cy - F * c[1] / c[2]];
       function poly(points) {
         const c = points.map(cam), out = [];
         for (let i = 0; i < c.length; i++) {
@@ -178,15 +183,17 @@ const PitWallOnboard = (() => {
         out.forEach((q, i) => { const [x, y] = put(q); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
         if (out.length) ctx.closePath();
       }
-      const seen = (x, y, room = 40) => { const c = cam([x, y]); return c[2] > -room && c[2] < FAR && Math.abs(c[0]) < Math.max(c[2], 0) * W / F + room; };
+      const seen = (x, y, room = 40 + ez) => { const c = cam([x, y]); return c[2] > -room && c[2] < FAR && Math.abs(c[0]) < Math.max(c[2], 0) * W / F + room; };
 
       // Sky and ground
-      const sky = ctx.createLinearGradient(0, 0, 0, horizon);
-      sky.addColorStop(0, "#4d8fd1"); sky.addColorStop(1, "#d4e6f3");
-      ctx.fillStyle = sky; ctx.fillRect(0, 0, W, horizon + 1);
+      if (horizon > 0) {
+        const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+        sky.addColorStop(0, "#4d8fd1"); sky.addColorStop(1, "#d4e6f3");
+        ctx.fillStyle = sky; ctx.fillRect(0, 0, W, horizon + 1);
+      }
       const land = ctx.createLinearGradient(0, horizon, 0, H);
       land.addColorStop(0, "#a9bf9c"); land.addColorStop(0.12, "#6d9a5b"); land.addColorStop(1, "#55853f");
-      ctx.fillStyle = land; ctx.fillRect(0, horizon, W, H - horizon);
+      ctx.fillStyle = land; ctx.fillRect(0, Math.max(horizon, 0), W, H);
 
       /** One flat strip along a path; pieces share one fill, so no seams show between them. */
       const show = p => { const list = []; for (let i = 0; i < (p.closed ? p.n : p.n - 1); i++) if (seen(p.X[i], p.Y[i])) list.push(i); return list; };
@@ -246,15 +253,19 @@ const PitWallOnboard = (() => {
         });
       }
       const tags = [];
+      // Positions are only good to a metre or so: slide a car that would overlap another one sideways
+      const placed = own ? [car] : [];
       cars.forEach((o, i) => {
-        if (i === me || !o.on || !seen(o.x, o.y, 6)) return;
-        const away = Math.hypot(o.x - car.x, o.y - car.y);
-        // Positions are only good to a metre or so: slide a car that would overlap this one sideways
-        const c0 = Math.cos(car.h), s0 = Math.sin(car.h), along = Math.abs((o.x - car.x) * c0 + (o.y - car.y) * s0), across = (o.y - car.y) * c0 - (o.x - car.x) * s0;
-        const room = 2.15 * clamp(6.3 - along, 0, 1);
-        if (Math.abs(across) < room) { const push = (across < 0 ? -room : room) - across; o = { ...o, x: o.x - s0 * push, y: o.y + c0 * push }; }
-        add(o.x, o.y, () => boxes(away > 220 ? SIMPLE : CAR, o, 0));
-        if (labels && away < 260) tags.push([away, o]);
+        if (i === me || !o.on || !seen(o.x, o.y, 6 + ez)) return;
+        for (const p of placed) {
+          const c0 = Math.cos(p.h), s0 = Math.sin(p.h), along = Math.abs((o.x - p.x) * c0 + (o.y - p.y) * s0), across = (o.y - p.y) * c0 - (o.x - p.x) * s0;
+          const room = 2.15 * clamp(6.3 - along, 0, 1);
+          if (Math.abs(across) < room) { const push = (across < 0 ? -room : room) - across; o = { ...o, x: o.x - s0 * push, y: o.y + c0 * push }; }
+        }
+        placed.push(o);
+        const away = Math.hypot(o.x - ex, o.y - ey);
+        add(o.x, o.y, () => boxes(away > 220 * lens ? SIMPLE : CAR, o, 0));
+        if (labels && away < 260 * lens) tags.push([away, o]);
       });
 
       /** Draw a car's boxes, far to near, and only the sides that face the driver. */
@@ -262,13 +273,13 @@ const PitWallOnboard = (() => {
         const co = Math.cos(o.h), si = Math.sin(o.h), dx = ex - o.x, dy = ey - o.y;
         const lx = dx * co + dy * si, ly = -dx * si + dy * co;        // the driver's eye, seen from that car
         const world = (x, y, z) => [o.x + x * co - y * si, o.y + x * si + y * co, z];
-        const far = b => Math.hypot((b[0] + b[1]) / 2 - lx, (b[2] + b[3]) / 2 - ly, (b[4] + b[5]) / 2 - EYE.z);
+        const far = b => Math.hypot((b[0] + b[1]) / 2 - lx, (b[2] + b[3]) / 2 - ly, (b[4] + b[5]) / 2 - ez);
         for (const b of [...model].sort((p, q) => far(q) - far(p))) {
           let [x0, x1, y0, y1, z0, z1, c, f] = b;
           const a = wheelTurn && c === TYRE ? wheelTurn : 0, mx = (x0 + x1) / 2, my = (y0 + y1) / 2, ca = Math.cos(a), sa = Math.sin(a);
           const at = (x, y, z) => a ? world(mx + (x - mx) * ca - (y - my) * sa, my + (x - mx) * sa + (y - my) * ca, z) : world(x, y, z);
           if (c === TYRE && model !== SIMPLE && Math.hypot(lx, ly) < 90) { round(b, at, o, lx, ly); continue; }
-          const open = [lx < x0, lx > x1, ly < y0, ly > y1, false, EYE.z > z1];
+          const open = [lx < x0, lx > x1, ly < y0, ly > y1, false, ez > z1];
           for (const [n, light] of FACES) {
             if (!open[n]) continue;
             const q = n === 0 ? [[x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1]] : n === 1 ? [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]]
@@ -285,7 +296,7 @@ const PitWallOnboard = (() => {
         const p = ring(y0, 1), q = ring(y1, 1);
         for (let i = 0; i < N; i++) {
           const a = (i + 0.5) / N * 2 * Math.PI, j = (i + 1) % N;
-          if (Math.cos(a) * (lx - mx) + Math.sin(a) * (EYE.z - R) > R) fill([p[i], p[j], q[j], q[i]], shade("#2c2d31", 0.62 + 0.5 * Math.max(0, Math.sin(a))));
+          if (Math.cos(a) * (lx - mx) + Math.sin(a) * (ez - R) > R) fill([p[i], p[j], q[j], q[i]], shade("#2c2d31", 0.62 + 0.5 * Math.max(0, Math.sin(a))));
         }
         const y = ly < y0 ? y0 : ly > y1 ? y1 : null;
         if (y != null) for (const [k, c] of [[1, "#17181a"], [0.86, o.tyre], [0.76, "#17181a"], [0.6, "#3a3c41"], [0.2, "#0c0c0d"]]) fill(ring(y, k), c);
@@ -308,6 +319,8 @@ const PitWallOnboard = (() => {
         ctx.fillStyle = "#fff"; ctx.fillText(o.code, x + 1, y - 11);
       }
 
+      ctx.textAlign = "start";
+      if (!own) return;
       // This car: nose and front wheels in 3D, then the halo, hands and wheel
       boxes(FRONT, car, steer * 0.22);
       const u = Math.min(W, H * 1.5) / 100, cx = W / 2 - Math.tan(clamp(-look, -1.2, 1.2)) * F * 0.9;
@@ -329,6 +342,7 @@ const PitWallOnboard = (() => {
       ctx.textAlign = "start";
     }
 
+    const along = (x, y) => nearest(track, x, y);      // place on the circuit, in steps of STEP metres
     /** Direction of the track at a place, for cars that stand still. */
     const headingNear = (x, y) => headingAt(track, nearest(track, x, y));
     /** Direction of the road (track or pit lane) under a moving car, a little ahead: steadier than its own positions. */
@@ -337,7 +351,20 @@ const PitWallOnboard = (() => {
       const i = path.at(Math.round(s));
       return Math.hypot(path.X[i] - car.x, path.Y[i] - car.y) > 25 ? car.h : headingAt(path, s + 1.5);
     }
-    return { draw, headingNear, roadHeading, track, pit };
+    /** A camera on a mast outside the corner at (x, y), looking at the cars that arrive. */
+    function cornerEye(x, y) {
+      const s = Math.round(nearest(track, x, y)), out = track.bend[track.at(s)] > 0 ? -1 : 1;
+      const [ex, ey] = side(track, s + 7, out * 23), [tx, ty] = side(track, s - 5, 0), away = Math.hypot(tx - ex, ty - ey), z = 8;
+      return { x: ex, y: ey, z, h: Math.atan2(ty - ey, tx - ex), pitch: Math.atan2(z, away) * 0.8 };
+    }
+    /** A camera in the air behind two cars, following the track when they are close together. */
+    function battleEye(a, b) {
+      const ahead = (p, q) => (q.x - p.x) * Math.cos(p.h) + (q.y - p.y) * Math.sin(p.h);
+      const [rear, front] = ahead(a, b) >= 0 ? [a, b] : [b, a], apart = Math.hypot(front.x - rear.x, front.y - rear.y);
+      const line = Math.atan2(front.y - rear.y, front.x - rear.x), h = rear.h + turn(line - rear.h) * clamp((apart - 8) / 30, 0, 1);
+      return { apart, h, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, back: apart / 2 + 13 + apart * 0.12, z: 5 + apart * 0.16 };
+    }
+    return { draw, along, headingNear, roadHeading, cornerEye, battleEye, track, pit };
   }
 
   function wheel(ctx, x, y, u, angle, colour, dash) {
