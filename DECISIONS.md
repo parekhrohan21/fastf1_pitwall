@@ -856,6 +856,7 @@ plus out-lap sector deltas $S_1, S_2, S_3$ against clean sector baselines. A sta
 1. *Separate static app*: `web/` shows replays, lap charts and tyres from files prepared in advance. The telemetry analysis stays in the dashboard.
 2. *File format*: a JSON header (drivers, laps, stints, order, gaps, flags) and positions on a 0.5 s grid, stored as 16-bit differences and gzipped. A full race is about 650 KB instead of over 80 MB of JSON.
 3. *Player*: a canvas redrawn on every frame, with positions interpolated between samples. The dashboard embeds the same two files in an iframe.
+   The on-board view is a small 3D projection on the same canvas (`web/onboard.js`). The circuit and pit lane come from car positions; the ground is flat because the files hold no height. Cars are 1–2 m off at times, so one that would overlap the viewer's car is moved sideways.
 4. *Data*: a weekly GitHub Action builds missing races from OpenF1 onto the `replay-data` branch, so `main` stays small. Browsers never call OpenF1 themselves.
 5. *Real positions only*: sessions loaded from the free APIs have synthetic positions, so the dashboard plays the published file for those races, or says there is no replay.
 6. *Android*: opens the Pages app unless the user enters their own server. The service worker keeps opened races available offline.
@@ -864,7 +865,8 @@ plus out-lap sector deltas $S_1, S_2, S_3$ against clean sector baselines. A sta
 **Alternatives & trade-offs.**
 - *Python in the browser (Pyodide, stlite)*: tens of megabytes to download, and FastF1 cannot reach F1's servers from a browser.
 - *Fetching OpenF1 from the page*: over 80 MB per race, and its request limit is shared by everyone on the network.
+- *three.js for the on-board view*: about 700 KB more to download and embed, for a scene of a few hundred flat shapes.
 - *Shorter Plotly steps*: every frame is a full figure update; ten times the frames would freeze the page.
 - *Rewriting the old stylesheet*: more risk for the same look.
 
-**Consequences & guardrails.** The player runs at 60 frames a second on desktop and phone widths, also at 60× speed. The web app covers Races and Sprints from 2023, where OpenF1 begins; its data licence is non-commercial. In light mode Streamlit still draws data tables dark: inverting them turned yellow flags brown. Checked on an Android 16 emulator, not on a real phone. `tests/test_replay.py` (11 tests) and `tests/test_pages_app.py` (4 tests).
+**Consequences & guardrails.** The player runs at 60 frames a second on desktop and phone widths, also at 60× speed. The web app covers Races and Sprints from 2023, where OpenF1 begins; its data licence is non-commercial. In light mode Streamlit still draws data tables dark: inverting them turned yellow flags brown. Checked on an Android 16 emulator, not on a real phone. `tests/test_replay.py` (11 tests) and `tests/test_pages_app.py` (5 tests).
