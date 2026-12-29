@@ -12,3 +12,8 @@ gatherUsageStats = false
 
 [theme]
 base = "dark"                   # the app draws its own light mode; without this, phones set to light mode get white inputs on the dark page
+# The dark Material Design colours from src/ui/styles.py, for the parts Streamlit draws itself
+primaryColor = "#ffb77c"
+backgroundColor = "#17130f"
+secondaryBackgroundColor = "#2e2925"
+textColor = "#ece0da"

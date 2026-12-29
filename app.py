@@ -429,7 +429,7 @@ with st.sidebar:
     st.markdown("<hr style='margin:12px 0'>", unsafe_allow_html=True)
     # Nothing is downloaded until this is clicked; load_btn is True only on the
     # rerun triggered by the click.
-    load_btn = st.button("⬇️  Load Session(s)", use_container_width=True)
+    load_btn = st.button("Load Session(s)", icon=":material/download:", type="primary", use_container_width=True)
 
     # ── Diagnostics expander ──────────────────────────────────────────────────
     # Shows whether loader.py's curl_cffi HTTP patch imported and applied, plus
@@ -536,14 +536,14 @@ if load_btn:
                     st.error(
                         "**Upstream F1 data servers are unreachable**\n\n"
                         "Both the free OpenF1/Jolpica APIs and F1's live-timing server failed to respond. "
-                        "Check your network connection and click **⬇️ Load Session(s)** to retry."
+                        "Check your network connection and click **Load Session(s)** to retry."
                     )
                 else:
                     st.error(
                         f"**Session Loading Error**\n\n"
                         f"Could not load lap data for this session: {err_msg}\n\n"
                         "This session may not have taken place yet, or temporary rate limiting occurred. "
-                        "Please try clicking **⬇️ Load Session(s)** again."
+                        "Please try clicking **Load Session(s)** again."
                     )
                 _render_footer()
                 st.stop()
@@ -569,14 +569,14 @@ if load_btn:
                     st.error(
                         "**Upstream F1 data servers are unreachable**\n\n"
                         "Both the free OpenF1/Jolpica APIs and F1's live-timing server failed to respond. "
-                        "Check your network connection and click **⬇️ Load Session(s)** to retry."
+                        "Check your network connection and click **Load Session(s)** to retry."
                     )
                 else:
                     # Cache was already cleared above so clicking Load again triggers a clean re-fetch
                     st.error(
                         f"**Session Loading Error (Session 2)**\n\n"
                         f"FastF1 could not load the lap data: {err_msg2}\n\n"
-                        "We have cleared the cache for this session. Please try clicking **⬇️ Load Session(s)** again to reload."
+                        "We have cleared the cache for this session. Please try clicking **Load Session(s)** again to reload."
                     )
                 _render_footer()
                 st.stop()

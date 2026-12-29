@@ -101,6 +101,119 @@ MATPLOTLIB_THEME = {
 if "dark_mode" not in st.session_state:
     st.session_state["dark_mode"] = True
 
+# Material Design 3 layer (#224). Loaded after every other rule, so it decides the look of the
+# page, sidebar and controls. The tokens match web/replay.css; keep the two in step. The team
+# accent (--primary-color) still colours data: banners, chart lines and metric accents.
+_MD_DARK = """
+--md-primary: #ffb77c; --md-on-primary: #4d2700; --md-secondary-container: #5b4231; --md-on-secondary-container: #ffdcc3;
+--md-surface: #17130f; --md-surface-low: #1f1b17; --md-surface-container: #231f1b; --md-surface-high: #2e2925; --md-surface-highest: #393430;
+--md-on-surface: #ece0da; --md-on-surface-variant: #d6c3b6; --md-outline: #9e8e82; --md-outline-variant: #51443b;
+"""
+_MD_LIGHT = """
+--md-primary: #8f4e00; --md-on-primary: #ffffff; --md-secondary-container: #fdddc6; --md-on-secondary-container: #2b170a;
+--md-surface: #fff8f5; --md-surface-low: #fff1e9; --md-surface-container: #faebe2; --md-surface-high: #f4e5dc; --md-surface-highest: #eee0d7;
+--md-on-surface: #211a15; --md-on-surface-variant: #51443b; --md-outline: #837469; --md-outline-variant: #d6c3b6;
+"""
+# Continues the ":root {" block that inject_styles opens with the tokens above
+_MD_RULES = """
+--md-emphasized: cubic-bezier(0.2, 0, 0, 1); --md-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
+}
+/* Surfaces and type */
+html, body, [data-testid="stAppViewContainer"], [data-testid="stAppViewContainer"] > .main, section.main > div.block-container,
+[data-testid="stHeader"], [data-testid="stToolbar"], header[data-testid="stHeader"] {
+background-color: var(--md-surface) !important; color: var(--md-on-surface) !important; border-bottom: 0 !important;
+}
+[data-testid="stDecoration"] { display: none; }
+[data-testid="stSidebar"] { background-color: var(--md-surface-low) !important; border: 0 !important; }
+body, button, input, textarea, p, li, label, td, th, h1, h2, h3, h4, h5, h6,
+[data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] div { font-family: Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; }
+body, p, li, label, td { font-weight: 400; }
+h1, h2, h3, h4 { font-weight: 500 !important; letter-spacing: 0 !important; }
+label[data-baseweb] { text-transform: none; letter-spacing: 0; font-size: 14px !important; opacity: 1; }
+[data-testid="stCaptionContainer"] { font-size: 12px; letter-spacing: 0; opacity: 1; }
+[data-testid="stCaptionContainer"] p { color: var(--md-on-surface-variant) !important; }
+
+/* Buttons: filled for the main action, tonal for the rest. Corners tighten while pressed. */
+.stButton > button, .stDownloadButton > button, .stLinkButton > a, .stFormSubmitButton > button {
+min-height: 48px; padding: 10px 24px; border: 0 !important; border-radius: 24px; box-shadow: none !important; letter-spacing: 0.1px;
+background: var(--md-secondary-container) !important; transform: none !important;
+transition: border-radius 0.3s var(--md-spring), filter 0.2s;
+}
+.stButton > button::after { display: none; }
+.stButton > button *, .stDownloadButton > button *, .stLinkButton > a *, .stFormSubmitButton > button * { color: var(--md-on-secondary-container) !important; font-weight: 500; }
+.stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primaryFormSubmit"] { background: var(--md-primary) !important; }
+.stButton > button[kind="primary"] *, .stFormSubmitButton > button[kind="primaryFormSubmit"] * { color: var(--md-on-primary) !important; }
+.stButton > button:hover, .stDownloadButton > button:hover, .stLinkButton > a:hover, .stFormSubmitButton > button:hover { filter: brightness(1.08); }
+.stButton > button:active, .stDownloadButton > button:active, .stLinkButton > a:active, .stFormSubmitButton > button:active { border-radius: 12px; }
+.stButton > button:disabled { opacity: 0.38; }
+button:focus-visible, a:focus-visible, [role="tab"]:focus-visible { outline: 3px solid var(--md-primary) !important; outline-offset: 2px; }
+
+/* Tabs */
+[data-testid="stTabs"] [role="tablist"] { gap: 0; border-bottom: 1px solid var(--md-outline-variant) !important; }
+[data-testid="stTabs"] [role="tab"] { height: 48px; padding: 0 16px !important; border-radius: 12px 12px 0 0; transition: background-color 0.2s; }
+[data-testid="stTabs"] [role="tab"] p { font-size: 14px !important; font-weight: 500; color: var(--md-on-surface-variant) !important; }
+[data-testid="stTabs"] [role="tab"]:hover { background: var(--md-surface-container); }
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] p { color: var(--md-primary) !important; }
+[data-testid="stTabs"] [data-baseweb="tab-highlight"] { height: 3px; border-radius: 3px 3px 0 0; background: var(--md-primary) !important; transition: all 0.4s var(--md-emphasized) !important; }
+[data-testid="stTabs"] [data-baseweb="tab-border"] { display: none; }
+[data-testid="stTabs"] [role="tabpanel"] { animation: mdFadeThrough 0.3s var(--md-emphasized); }
+
+/* Cards */
+.metric-card, .driver-banner, .weather-strip, .tyre-badge, .session-info-header,
+[data-testid="stExpander"], [data-testid="stExpander"] details, [data-testid="stExpander"] summary, [data-testid="stAlert"] > div {
+background: var(--md-surface-container) !important; border-color: transparent !important; box-shadow: none !important;
+}
+.metric-card, .weather-strip, [data-testid="stExpander"], [data-testid="stExpander"] details { border-radius: 16px !important; }
+.driver-banner, .session-info-header { border-radius: 28px !important; }
+.metric-card { transition: background-color 0.2s; }
+.metric-card:hover { transform: none; background: var(--md-surface-high) !important; }
+.metric-value { font-weight: 500; }
+.metric-label, .metric-sub, .section-title { letter-spacing: 0 !important; text-transform: none !important; color: var(--md-on-surface-variant) !important; }
+.metric-label, .metric-sub { font-size: 12px !important; }
+.section-title { font-size: 16px !important; font-weight: 500 !important; color: var(--md-on-surface) !important; }
+[data-testid="stAlert"] { border: 0 !important; border-radius: 16px !important; }
+[data-testid="stExpander"] summary { border-radius: 16px !important; }
+[data-testid="stExpander"] summary:hover { background: var(--md-surface-high) !important; }
+hr { border-color: var(--md-outline-variant) !important; }
+
+/* Fields and menus */
+[data-baseweb="select"] > div, [data-testid="stSidebar"] [data-baseweb="select"] > div, [data-testid="stSidebar"] [data-baseweb="select"] > div:hover,
+[data-baseweb="input"], [data-baseweb="base-input"], [data-baseweb="textarea"], [data-testid="stTextInput"] input, [data-testid="stNumberInput"] input {
+background-color: var(--md-surface-highest) !important; border-color: transparent !important; border-radius: 12px !important;
+}
+[data-testid="stSidebar"] [data-baseweb="select"] [role="combobox"], [data-baseweb="select"] > div > div { background-color: transparent !important; }
+[data-baseweb="select"] > div:focus-within, [data-baseweb="input"]:focus-within { box-shadow: 0 0 0 2px var(--md-primary) !important; }
+[data-baseweb="popover"] [data-baseweb="menu"], ul[data-testid="stSelectboxVirtualDropdown"], ul[data-testid="stSelectboxVirtualDropdown"] li,
+[data-baseweb="popover"] li, [data-baseweb="menu"] li { background-color: var(--md-surface-container) !important; }
+[data-baseweb="popover"] li:hover, [data-baseweb="popover"] li:hover > div, [data-baseweb="popover"] li[aria-selected="true"],
+[data-baseweb="popover"] li[aria-selected="true"] > div { background-color: var(--md-surface-highest) !important; }
+[data-baseweb="select"] input[role="combobox"] { background-color: transparent !important; }
+[data-baseweb="select"] [data-baseweb="tag"] { background-color: var(--md-secondary-container) !important; border: 0 !important; border-radius: 8px; }
+[data-baseweb="select"] [data-baseweb="tag"] * { color: var(--md-on-secondary-container) !important; -webkit-text-fill-color: currentColor !important; }
+[data-testid="stSegmentedControl"] button, [data-testid="stButtonGroup"] button { min-height: 40px; border-color: var(--md-outline) !important; background: transparent !important; }
+[data-testid="stButtonGroup"] button[kind$="Active"] { background: var(--md-secondary-container) !important; }
+[data-testid="stButtonGroup"] button[kind$="Active"] p { color: var(--md-on-secondary-container) !important; }
+
+@keyframes mdFadeThrough { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) {
+*, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+"""
+
+# Light mode only: parts that Streamlit and Plotly draw with the dark base theme's colours
+_MD_LIGHT_FIXES = """
+.js-plotly-plot :is([class$="tick"], [class^="g-x"], [class^="g-y"], .angular-axis, .radial-axis, .colorbar, .textpoint) text,
+.js-plotly-plot text:is(.gtitle, .legendtext, .legendtitletext, .bartext-outside),
+.js-plotly-plot text.annotation-text:is([style*="fill: rgb(230, 234, 241)"], [style*="fill: rgb(232, 232, 232)"], [style*="fill: rgb(255, 255, 255)"]) { fill: var(--md-on-surface-variant) !important; }
+[data-testid="stRadio"] label[data-baseweb="radio"] > div:first-child > div { background-color: transparent !important; }
+[data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) > div:first-child { background-color: var(--md-primary) !important; }
+[data-testid="stRadio"] label[data-baseweb="radio"]:has(input:checked) > div:first-child > div { background-color: var(--md-surface) !important; }
+[data-testid="stRadio"] label[data-baseweb="radio"]:not(:has(input:checked)) > div:first-child { box-shadow: inset 0 0 0 2px var(--md-on-surface-variant); background: transparent !important; }
+[data-testid="stTooltipIcon"] svg { stroke: var(--md-on-surface-variant) !important; }
+[data-testid="stTabs"] [data-testid^="stTabsScroll"] { background: var(--md-surface) !important; color: var(--md-on-surface) !important; }
+"""
+
+
 def _toggle_theme():
     """Called before rerun — so the CSS block above sees the new value immediately."""
     if "dark_mode" not in st.session_state:
@@ -257,9 +370,9 @@ def inject_styles(primary_colour="#FF8700"):
     )
 
     # ── Custom CSS ────────────────────────────────────────────────────────────────
-    st.markdown("""<!-- ── Google Font: Inter for premium typographic quality ── -->
+    st.markdown("""<!-- ── Google Font: Roboto, the Material Design typeface ── -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
     :root {
     --primary-color: var(--primary-color);
@@ -303,7 +416,7 @@ def inject_styles(primary_colour="#FF8700"):
        BASE FONT
     ═══════════════════════════════════════════════════════════ */
     html, body, * {
-    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI",
                  Roboto, Helvetica, Arial, sans-serif;
     font-weight: 300;
     -webkit-font-smoothing: antialiased;
@@ -348,7 +461,7 @@ def inject_styles(primary_colour="#FF8700"):
     /* ═══════════════════════════════════════════════════════════
        IMAGES / MEDIA
     ═══════════════════════════════════════════════════════════ */
-    img, iframe, canvas, video {
+    img, canvas, video {
     max-width: 100% !important;
     height: auto !important;
     transition: opacity 0.3s ease;
@@ -719,7 +832,7 @@ def inject_styles(primary_colour="#FF8700"):
     border: 1px solid rgba(128, 128, 128, 0.2) !important;
     border-radius: 20px !important;
     color: var(--primary-color) !important;
-    font-family: "Inter", sans-serif !important;
+    font-family: Roboto, sans-serif !important;
     font-size: 13px !important;
     font-weight: 600 !important;
     cursor: pointer !important;
@@ -1170,4 +1283,6 @@ background: linear-gradient(90deg, var(--primary-color), transparent) !important
 }
 </style>
 """, unsafe_allow_html=True)
-
+    dark = st.session_state.get("dark_mode", True)
+    tokens, fixes = (_MD_DARK, "") if dark else (_MD_LIGHT, _MD_LIGHT_FIXES)
+    st.markdown("<style>\n:root {" + tokens.rstrip() + _MD_RULES + fixes + "</style>", unsafe_allow_html=True)
