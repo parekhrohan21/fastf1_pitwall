@@ -81,7 +81,7 @@ const PitWallReplay = (() => {
     const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const D = data.drivers, t0 = data.t0, end = data.end;
     const laps = Math.max(1, ...D.flatMap(d => d.laps.length ? [d.laps[d.laps.length - 1][0]] : []));
-    const dt = data.dt, last = data.n - 1;
+    const dt = data.dt, last = data.n - 1, isRace = data.race !== false;     // false: practice and qualifying
 
     const root = document.createElement("div");
     root.className = "rp";
@@ -116,6 +116,7 @@ const PitWallReplay = (() => {
     const canvas = $("canvas"), ctx = canvas.getContext("2d"), stage = $(".rp-stage"), card = $(".rp-card");
     const slider = $("input"), thumb = $(".rp-thumb"), fill = $(".rp-fill"), line = $(".rp-line"), rail = $(".rp-rail");
     if (!document.fullscreenEnabled) $("[data-do=full]").remove();
+    if (!isRace) { $("[data-do=prev]").remove(); $("[data-do=next]").remove(); }
 
     // ── State ──
     let t = clamp(opts.start ?? 0, t0, end), playing = false, rate = 0, speed = opts.speed || 10;
@@ -222,13 +223,13 @@ const PitWallReplay = (() => {
         r.b.classList.toggle("out", out);
         r.b.setAttribute("aria-pressed", k === selected);
         set(r.p, out ? "" : String(i + 1));
-        set(r.g, out ? "Out" : inPit(k) ? "In pit" : i === 0 ? "Leader" : gapText(gap(k)));
+        set(r.g, out ? "Out" : inPit(k) ? "In pit" : i === 0 && place[k] < 99 ? (isRace ? "Leader" : "Fastest") : gapText(gap(k)));
         set(r.t, ty ? ty.code : "");
         r.t.style.setProperty("--t", ty ? TYRES[ty.code] || "#888" : "transparent");
         r.b.setAttribute("aria-label", `${out ? "Out" : "Position " + (i + 1)}, ${d.name}`);
       });
       const lap = clamp(lapOf(D[leader]), 1, laps);
-      $(".rp-lap").innerHTML = t < 0 ? "Grid" : `Lap ${lap} <small>/ ${laps}</small>`;
+      $(".rp-lap").innerHTML = !isRace ? clock(t) : t < 0 ? "Grid" : `Lap ${lap} <small>/ ${laps}</small>`;
       const fl = data.flags.find(f => t >= f[0] && t < f[1]), chip = $(".rp-flag");
       chip.classList.toggle("on", !!fl);
       if (fl) { chip.dataset.kind = fl[2]; set(chip, FLAGS[fl[2]]); }
