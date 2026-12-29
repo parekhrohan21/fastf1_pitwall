@@ -89,7 +89,7 @@ The Pit Wall dashboard is built around three principles:
 | Web framework | Streamlit | ≥ 1.44 | UI, routing, state, server |
 | F1 data | FastF1 + OpenF1 + MultiViewer + Jolpica-F1 | ≥ 3.3 | Multi-tier zero-auth session loading, 6-channel telemetry, circuit corners, weather, race control, and historical lap timings |
 | Static charts | Matplotlib | ≥ 3.8 | 6-channel telemetry, speed delta (transparent overlay) |
-| Interactive charts | Plotly | ≥ 5.18 | Track map, race replay, lap history, stint timeline, gap chart |
+| Interactive charts | Plotly | ≥ 5.18 | Track map, lap history, stint timeline, gap chart |
 | Data wrangling | Pandas | ≥ 2.2 | All lap/telemetry DataFrames |
 | Numerics | NumPy | ≥ 1.26 | Interpolation for speed delta, position replay |
 | HTTP request engine | curl-cffi | ≥ 0.5.10 | TLS fingerprint impersonation to bypass anti-bot / CloudFront filters |
@@ -319,7 +319,6 @@ All persistent state lives in `st.session_state`. Key entries:
 | `"d1"`, `"d2"` | `str` | `st.selectbox` | Selected driver numbers |
 | `"lap_<drv>_<suffix>"` | `str` | `st.selectbox` | Selected lap for each driver |
 | `"tel_{key}_{drv}_{lap}"` | DataFrame or None | `get_telemetry_cached` | Cached telemetry per lap |
-| `"replay_{key}"` | Plotly Figure or None | Race replay button | Cached replay animation |
 | `"fuel_effect_slider"` | `float` | `st.slider` | Fuel effect assumption |
 
 ### Theme Toggle Pattern
@@ -707,7 +706,7 @@ Each chart section follows the same pattern:
 | Tyre Stint Strategy & Pit Window Simulator | Plotly subplots + HTML | `_build_strategy_simulation`, `_build_compound_deg_models`, `_optimise_strategies` | `build_strategy_timeline_fig`, `build_deg_matrix_fig` + `_render_strategy_simulator_section` | `sess.laps` (Race / Sprint only). Zero-fuel compound pace curves, exhaustive 1/2-stop solver, re-optimisation from any lap, and ±3-lap undercut risk table. |
 | Speed Trap Radar Profile (4-axis) | Plotly polar radar | `_calculate_speed_trap_metrics` | `build_speed_trap_radar_fig` | `_render_speed_trap_section`. 4 polar axes (ST, I1, I2, FL) with driver overlays and grid maximum baseline. |
 | Speed Trap / PU Benchmarks (Grouped Bars) | Plotly grouped bar | `_calculate_speed_trap_metrics` | `build_speed_trap_bar_fig` | `_render_speed_trap_section`. Compares timing trap velocities across constructors or power units (Max vs Mean). |
-| Race Replay | Plotly animated | — (5 s `SessionTime` grid, max 500 frames, built on button click) | `build_replay_fig` (`src/charts/plotly.py`, called from `render_maps_block`) | `sess.pos_data` per driver |
+| Race Replay | Canvas player in an iframe (`web/replay.js`) | — (0.5 s position grid, whole session) | `_load_replay` → `_replay_html` (`src/ui/components.py`, called from `render_maps_block`) | `sess.pos_data`, laps, race control; for free-API races the file published on GitHub Pages |
 | Weather Correlation | Plotly dual-axis | `_build_weather_correlation_data` | `build_weather_correlation_fig` | `sess.weather_data` merged on `Time` via `pd.merge_asof`. Pearson pace-temp correlation, rain crossover detection. |
 | Multi-Year Comparison | Plotly dual-subplot | `_build_multi_year_comparison` | `build_multi_year_comparison_fig` | Interpolated telemetry on 500-pt distance grid. Speed overlay + continuous time delta. |
 | Constructors' Championship Standings | HTML | `_build_constructor_standings` | `_render_constructor_standings` | Jolpi (Ergast) API constructor standings |
@@ -975,7 +974,8 @@ CommonMark treats any line indented by ≥ 4 spaces following a blank line insid
 | Session first load (10–60s) | `@st.cache_resource(max_entries=8)` shares parsed `Session` across users + `./cache` disk persistence — subsequent loads in <1s (#203) |
 | Initial lap-section render | Laps-first `load_session(..., load_telemetry=False)` + lazy thread-safe `ensure_session_telemetry(sess)` before telemetry charts (#203) |
 | Interactive widget reruns | 12 heavy interactive sections (`Teammate Battle`, `Grid Heatmap`, `Race Control Feed`, `SC Impact`, `Team Radio`, `Overtake Map`, `Battles & DRS Trains`, `Championship`, `Track Map`, `Ghost Lap Animation`, `Brag Video`, `Weekend Progression`) isolated via `@st.fragment` (#203, #216) |
-| Race replay & Ghost Lap build | Cached in `st.session_state`; Ghost Lap (`#216`) builds merged telemetry & frames only on button click |
+| Race replay | `_load_replay` is `@st.cache_data` (4 sessions, about 0.6 MB each) and takes about 0.1 s |
+| Ghost Lap build | Cached in `st.session_state`; Ghost Lap (`#216`) builds merged telemetry & frames only on button click |
 | Telemetry per lap | Cached in `st.session_state` under compound key (`sess_key2 or sess_key` for Driver 2, #209) |
 | Leaderboard (all drivers) | `@st.cache_data` per session key |
 | Gap to Leader (all drivers) | `@st.cache_data` per session key |
@@ -994,10 +994,12 @@ The dashboard contains an automated unit testing suite targeting data-wrangling 
 
 ### Unit Tests (`pytest`)
 
-The tests reside in the `tests/` directory (384 tests across 41 modules):
+The tests reside in the `tests/` directory (399 tests across 43 modules):
 - `tests/__init__.py`: Package initialisation.
 - `tests/conftest.py`: Reusable `pytest` fixtures providing static mock `results` and `laps` DataFrames.
 - `tests/test_team_logo.py`: Every 2026 team has a white and a black logo address, 2024 and 2019–2023 use their own paths and names, and a team without a logo returns an empty string.
+- `tests/test_replay.py`: The replay file format, resampling, retirements, flag periods, race order and gaps, and replays built from a loaded session (real grid order, best-lap order outside races, no positions) (#224).
+- `tests/test_pages_app.py`: The GitHub Pages app's files, manifest, offline file list and publishing workflow (#224).
 - `tests/test_web_app.py`: The manifest can be installed and its icons exist at their declared sizes, the maskable icon has no white corners, the Streamlit hosting settings, the page links to files instead of embedding them, and the Docker image uses `$PORT` and has a health check.
 - `tests/test_track_map_layout_217.py`: Verifies `_frag_track_map()` and `_frag_ghost_lap()` render in Stage 8 directly after `ensure_session_telemetry()`, Lap Time History, and Fuel-Adjusted Pace, preserve `@st.fragment` + distinct `key_suffix` values (`"sess1"`, `"sess2"`, `"single"`), and degrade gracefully when session/lap data is absent (#217).
 - `tests/test_ghost_lap.py`: Ghost Lap Head-to-Head time alignment, official lap-gap equality, sign convention, sector-knot delta preservation, frame cap & track thinning, missing/short-lap fallbacks, synthetic detection, and Plotly frame/speed-scaling structure (#216).
@@ -1047,7 +1049,7 @@ python3.11 -m pytest tests/
 
 Automated tests are integrated via GitHub Actions in `.github/workflows/test.yml`. The test suite runs automatically on Python 3.11 for every push or pull request targeting the `main` branch.
 
-Two more workflows cover the web and Android builds (#223): `docker.yml` builds the image and waits until it is healthy on a host-supplied port, and `android.yml` runs the Android unit tests and lint and builds the APK. Run the Android checks locally with `cd android && ./gradlew testDebugUnitTest lintDebug`.
+`pages.yml` (#224) builds missing replays every Monday and publishes `web/` to GitHub Pages. Two more workflows cover the web and Android builds (#223): `docker.yml` builds the image and waits until it is healthy on a host-supplied port, and `android.yml` runs the Android unit tests and lint and builds the APK. Run the Android checks locally with `cd android && ./gradlew testDebugUnitTest lintDebug`.
 
 ### Manual smoke test checklist
 
@@ -1088,6 +1090,8 @@ Run this after any significant change:
 - [ ] Safety Car & VSC Impact shows a period picker, 4 cards, the positions slope chart and the per-car table on a race with a Safety Car (e.g. 2025 Qatar); a race without one shows a short message
 - [ ] Team Radio timeline and audio players render for a 2023+ session with radio
 - [ ] Track Map renders with speed colours, inputs map, corner analysis (4 subplots), race replay, and traction & exit profiles
+- [ ] Race Replay plays smoothly, follows a tapped car, and on a phone-width window shows the race order under the map without its own scroll bar
+- [ ] GitHub Pages app: opens a race, plays, and reopens it offline
 - [ ] Ghost Lap Head-to-Head Animation builds on button press in Compare Mode (Driver Compare and same-circuit Session Compare), plays at 1×–8× with live gap/speed/gear HUD, and refuses cross-circuit comparisons
 - [ ] On a phone-width window (412 px), the sidebar closes after **Load Session(s)** and nothing scrolls sideways
 - [ ] Android app: connects to a server address, loads a race, downloads a CSV, keeps the page on rotation, opens other sites in the browser, and shows **Try again** when the server is stopped
@@ -1174,6 +1178,7 @@ Every resolved GitHub issue and pull request in the repository is logged below i
 > [!NOTE]
 > **GitHub ID Numbering**: GitHub utilizes a single, unified auto-incrementing ID counter for both **Issues** and **Pull Requests**. IDs between #85 and #100 (e.g. #86–#99) represent feature and documentation Pull Requests opened during development.
 
+- **Issue #224** (`feat: Material Design web app on GitHub Pages with a smooth race replay, and an APK release`): `src/data/replay.py` packs a race into about 650 KB, from OpenF1 (`scripts/build_replays.py`) or a loaded session (`from_session`). `web/` holds the Pages app and the canvas player, which the dashboard embeds in place of `build_replay_fig` (5 s steps, first 42 minutes only). `src/ui/styles.py` gained a Material Design 3 layer (`_MD_DARK`, `_MD_LIGHT`, `_MD_RULES`, `_MD_LIGHT_FIXES`). The Android app opens the Pages app by default and is released as `android-v1.0.0`. ADR-044, AGENT Decision #62.
 - **Commit `6827bf4`** (`fix: broken team logo in the driver banner`): `_team_logo(team, year, dark)` uses F1's current media path from 2024 (white or black logo by theme from 2025) and the old path for 2019–2023, from the `_TEAM_LOGOS` table. The banner draws the logo as a background image, so a missing file leaves only the team name.
 - **Issue #223, in progress** (`feat: Pit Wall as a hosted, installable web app and an Android app (APK)`): Manifest and icons served from `static/`, `.streamlit/config.toml`, `$PORT` and a health check in the Docker image, `render.yaml`, the phone sidebar closing after a load, the Android app in `android/`, and the `docker.yml` and `android.yml` workflows (commits `027fe53`, `c201f43`, `802d2bd`, `6e347c6`, `cf65e23`, `46ffe0a`, `fdde144`, `ba71578`). ADR-043, AGENT Decision #61.
 - **Issue #217** (`enhancement: move Track Map section near the top of the page after initial charts`): Relocated `_frag_track_map()` (`render_maps_block`) and `_frag_ghost_lap()` from Stage 10 up to Stage 8 immediately after **Lap Time History** and **Fuel-Adjusted Pace Analysis** in `app.py` (with `ensure_session_telemetry()` already run in Stage 7), preserving `@st.fragment` isolation, `key_suffix` separation (`#208`), and partial-telemetry fallbacks; added 3 regression tests in `tests/test_track_map_layout_217.py` (363 tests across 39 modules; commits `82f7e86`, `479068b`).
