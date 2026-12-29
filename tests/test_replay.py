@@ -89,3 +89,54 @@ def test_from_openf1():
 def test_from_openf1_without_laps():
     with pytest.raises(ValueError):
         replay.from_openf1({"session_key": 1}, lambda e, q: [], "x")
+
+
+# ── from_session: replays built from a loaded dashboard session ──────────────
+
+class _Session:
+    """Two cars on a circle: AAA starts second and wins, BBB stops on lap 2."""
+    drivers = ["1", "2"]
+
+    def __init__(self):
+        t = np.arange(980.0, 1400.0, 0.25)
+        self.pos_data = {}
+        for num, lag, stop in (("1", 0.0, None), ("2", 5.0, 1150.0)):
+            a = 2 * np.pi * (np.minimum(t, stop or t[-1]) - 1000 - lag) / 100
+            self.pos_data[num] = pd.DataFrame({"SessionTime": pd.to_timedelta(t, unit="s"), "X": 5000 * np.cos(a), "Y": 5000 * np.sin(a)})
+
+    def get_driver(self, num):
+        return pd.Series({"Abbreviation": {"1": "AAA", "2": "BBB"}[num], "FullName": num, "TeamName": "T", "GridPosition": {"1": 2.0, "2": 1.0}[num]})
+
+
+def _session_laps():
+    rows = [("1", 1, 1000, 100, 1), ("1", 2, 1100, 100, 1), ("1", 3, 1200, 100, 1), ("2", 1, 1000, 105, 2)]
+    laps = pd.DataFrame(rows, columns=["DriverNumber", "LapNumber", "s", "d", "Position"])
+    laps["LapStartTime"] = pd.to_timedelta(laps["s"], unit="s")
+    laps["LapTime"] = pd.to_timedelta(laps["d"], unit="s")
+    laps["Time"] = laps["LapStartTime"] + laps["LapTime"]
+    laps["Driver"], laps["Stint"], laps["Compound"], laps["TyreLife"] = laps["DriverNumber"], 1, "SOFT", laps["LapNumber"]
+    return laps
+
+
+def test_from_session_race():
+    header, grid = replay.from_session(_Session(), _session_laps(), [(1120.0, "SAFETY CAR DEPLOYED", ""), (1180.0, "SAFETY CAR IN THIS LAP", "")])
+    assert [d["code"] for d in header["drivers"]] == ["AAA", "BBB"]
+    assert [e[1:] for e in header["order"] if e[0] <= 0] == [[1, 1], [0, 2]]        # the real grid, not lap 1's finish
+    assert {k: pos for _, k, pos in header["order"]} == {0: 1, 1: 2}               # the last known places
+    assert header["drivers"][0]["out"] is None and header["drivers"][1]["out"] is not None
+    assert header["flags"] and header["flags"][0][2] == "SC"
+    assert header["gaps"]["v"][1][int(120 / replay.GAP_STEP_S)] == 500             # 5.00 s behind after lap 1
+    assert grid.shape[0] == 2 and len(header["track"]) > 20
+
+
+def test_from_session_ranks_other_sessions_by_best_lap():
+    header, _ = replay.from_session(_Session(), _session_laps(), race=False)
+    assert header["race"] is False and all(d["out"] is None for d in header["drivers"])
+    assert header["order"][0][1:] == [0, 1] and header["order"][-1][1:] == [1, 2]
+
+
+def test_from_session_without_positions():
+    session = _Session()
+    session.pos_data = {}
+    with pytest.raises(ValueError):
+        replay.from_session(session, _session_laps())

@@ -254,3 +254,117 @@ def _gaps(rows: list[dict], t0: pd.Timestamp, index: dict, end_s: float) -> dict
                 gap = int(round(float(gap) * 100))
             out[index[r["driver_number"]]][slot] = gap
     return {"dt": GAP_STEP_S, "v": out}
+
+
+# ── From a loaded dashboard session ──────────────────────────────────────────
+
+def from_session(session, laps_df: pd.DataFrame, messages=(), colour=lambda team: "#888888", race: bool = True) -> tuple[dict, np.ndarray]:
+    """
+    Build a replay from a FastF1 or free-API `session` whose telemetry is loaded.
+
+    `messages` are race control (session seconds, message, flag) rows and `colour` maps a team to
+    its livery colour. Outside races the order is by best lap so far, and gaps are to that lap.
+    Raises ValueError when there are no positions.
+    """
+    laps = laps_df.copy()
+    for col, name in (("LapStartTime", "start"), ("Time", "stop"), ("LapTime", "dur"), ("PitInTime", "pin"), ("PitOutTime", "pout")):
+        laps[name] = pd.to_timedelta(laps[col], errors="coerce").dt.total_seconds() if col in laps else np.nan
+    laps["num"] = laps["DriverNumber"].astype(str) if "DriverNumber" in laps else laps["Driver"].astype(str)
+    laps = laps.dropna(subset=["LapNumber"]).sort_values(["num", "LapNumber"])
+    first = laps[laps["LapNumber"] == 1]["start"] if race else laps["start"]
+    zero = float(first.min()) if first.notna().any() else float(laps["start"].min())
+    if not np.isfinite(zero):
+        raise ValueError("no lap start times")
+    for name in ("start", "stop", "pin", "pout"):
+        laps[name] -= zero
+    end_s = float(np.nanmax([laps["stop"].max(), laps["start"].max()])) + TAIL_S
+
+    nums, tracks, cars = [], [], {}
+    grid_t = np.arange(-LEAD_S, end_s, STEP_S)
+    for num in session.drivers:
+        pos = session.pos_data[num] if num in session.pos_data else None
+        if pos is None or len(pos) < 10 or not (laps["num"] == str(num)).any():
+            continue
+        car = pd.DataFrame({"t": pos["SessionTime"].dt.total_seconds().to_numpy() - zero,
+                            "x": pos["X"].to_numpy(dtype=float), "y": pos["Y"].to_numpy(dtype=float)})
+        nums.append(str(num))
+        cars[str(num)] = car
+        tracks.append(resample(car["t"].to_numpy(), car["x"].to_numpy(), car["y"].to_numpy(), grid_t))
+    if not nums:
+        raise ValueError("no positions")
+    grid = np.stack(tracks)
+    index = {n: i for i, n in enumerate(nums)}
+    laps = laps[laps["num"].isin(index)]
+    clean = laps[laps["dur"].notna() & laps["start"].notna() & laps["pin"].isna() & laps["pout"].isna()]
+    track = _outline(clean.assign(t=clean["start"], driver_number=clean["num"])[["t", "dur", "driver_number"]], cars)
+
+    infos = {n: session.get_driver(n) for n in nums}
+    if race:
+        slots = {n: pd.to_numeric(infos[n].get("GridPosition"), errors="coerce") for n in nums}
+        order, gaps = _race_order(laps, index, end_s, {n: int(p) for n, p in slots.items() if p > 0})
+    else:
+        order, gaps = _best_lap_order(laps, index, end_s)
+    drivers = []
+    for i, num in enumerate(nums):
+        info, mine = infos[num], laps[laps["num"] == num]
+        team = str(info.get("TeamName") or "")
+        stints = []
+        if "Compound" in mine:
+            keys = mine["Stint"] if "Stint" in mine and mine["Stint"].notna().any() else mine["Compound"]
+            for lap in mine[keys.ne(keys.shift())].itertuples():
+                age = getattr(lap, "TyreLife", None)
+                stints.append([int(lap.LapNumber), str(lap.Compound or "?")[:1].upper(), max(0, int(age) - 1) if pd.notna(age) else 0])
+        drivers.append({
+            "n": num, "code": str(info.get("Abbreviation") or num), "name": str(info.get("FullName") or info.get("Abbreviation") or num),
+            "team": team, "colour": colour(team), "out": stopped_at(grid[i], -LEAD_S) if race else None,
+            "laps": _lap_rows(mine, "LapNumber", "start", "dur"), "stints": stints})
+    pits = []
+    for num, mine in laps.groupby("num"):
+        for pin, pout in zip(mine["pin"], mine["pout"].shift(-1)):
+            if race and pd.notna(pin) and pd.notna(pout) and 0 < pout - pin < 3600:
+                pits.append([round(float(pout), 1), index[num], round(float(pout - pin), 1)])
+    header = {"race": race, "t0": -LEAD_S, "end": round(end_s, 1), "drivers": drivers, "track": track, "order": order,
+              "pits": sorted(pits), "gaps": gaps,
+              "flags": flag_periods([(t - zero, m, f) for t, m, f in messages if t - zero > -LEAD_S], end_s)}
+    return header, grid
+
+
+def _held(events: list[list], cars: int, end_s: float) -> dict:
+    """Gap grid from [time, driver, value] events, each value held until the next one."""
+    n = int(end_s // GAP_STEP_S) + 1
+    out = [[None] * n for _ in range(cars)]
+    for t, k, value in sorted(events, key=lambda e: e[0]):
+        slot = max(0, int(np.ceil(t / GAP_STEP_S)))
+        out[k][slot:] = [value] * max(0, n - slot)
+    return {"dt": GAP_STEP_S, "v": out}
+
+
+def _race_order(laps: pd.DataFrame, index: dict, end_s: float, slots: dict) -> tuple[list, dict]:
+    """Order and gaps to the leader, both known at the end of each lap."""
+    done = laps.dropna(subset=["stop"])
+    lead = done.groupby("LapNumber")["stop"].min().sort_index()
+    crossed = lead.to_numpy()
+    rows, events = [], []
+    for num, lap, stop, pos in zip(done["num"], done["LapNumber"], done["stop"], done.get("Position", pd.Series(np.nan, done.index))):
+        if pd.notna(pos):
+            rows.append((float(stop), index[num], int(pos)))
+        behind = int(np.searchsorted(crossed, stop, side="right")) - int(np.searchsorted(lead.index, lap)) - 1
+        events.append([float(stop), index[num], -behind if behind > 0 else int(round((stop - lead[lap]) * 100))])
+    first = laps[laps["LapNumber"] == 1].sort_values("stop")["num"].tolist()
+    start = sorted(first, key=lambda n: slots.get(n) or 99)      # stable: no grid slot keeps the lap 1 order, at the back
+    return order_events([(0.0, index[n], i + 1) for i, n in enumerate(start)] + rows, 0.0), _held(events, len(index), end_s)
+
+
+def _best_lap_order(laps: pd.DataFrame, index: dict, end_s: float) -> tuple[list, dict]:
+    """Practice and qualifying: order and gaps by the best lap set so far."""
+    best, order, events = {}, [], []
+    done = laps.dropna(subset=["stop", "dur"]).sort_values("stop")
+    for num, stop, dur in zip(done["num"], done["stop"], done["dur"]):
+        k = index[num]
+        if dur >= best.get(k, np.inf):
+            continue
+        best[k] = dur
+        ranked = sorted(best, key=best.get)
+        order += [[round(float(stop), 1), d, i + 1] for i, d in enumerate(ranked)]
+        events += [[float(stop), d, int(round((best[d] - best[ranked[0]]) * 100))] for d in ranked]
+    return order, _held(events, len(index), end_s)

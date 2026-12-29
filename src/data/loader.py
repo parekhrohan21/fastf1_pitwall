@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import urlsplit, urlencode, quote
 from curl_cffi import requests as curl_requests
+from src.data import replay
 from src.ui.styles import TEAM_COLOURS, COMPOUND_COLOURS, TRACK_STATUS_MAP
 
 # ── FastF1 & Free API disk caches ────────────────────────────────────────────
@@ -10717,6 +10718,37 @@ def _load_sc_impact(sess_k: str, _sess_obj, laps_df: pd.DataFrame) -> dict:
     except Exception as exc:
         logging.debug(f"SC impact failed for {sess_k}: {exc}")
         return {"periods": [], "green_loss": None}
+
+
+# ── Race Replay data (Issue #224) ─────────────────────────────────────────────
+REPLAY_FILES_URL = "https://parekhrohan21.github.io/fastf1_pitwall/data/"
+
+
+@st.cache_data(show_spinner=False, ttl=3600, max_entries=4)
+def _load_replay(sess_k: str, _sess_obj, race: bool) -> bytes | None:
+    """
+    The session as replay bytes for web/replay.js (see src/data/replay.py), or None without real positions.
+
+    Free-API sessions have no positions of their own, so their races use the file the GitHub Pages
+    app publishes (OpenF1 data, 2023 on).
+    """
+    try:
+        if isinstance(_sess_obj, FreeF1Session):
+            key = _resolve_radio_session_key(_sess_obj) if race else None
+            if key is None:
+                return None
+            r = curl_requests.get(f"{REPLAY_FILES_URL}{int(key)}.bin", timeout=20)
+            return r.content if r.status_code == 200 and r.content[:2] == b"\x1f\x8b" else None     # gzip
+        t0, rc = _session_t0_utc(_sess_obj), _session_rc_df(_sess_obj)
+        messages = []
+        if rc is not None and not rc.empty and pd.notna(t0):
+            secs = (_clock_to_utc(rc["Time"], t0) - _utc_naive(t0)).dt.total_seconds()
+            flags = rc["Flag"].fillna("").astype(str) if "Flag" in rc.columns else [""] * len(rc)
+            messages = [(float(s), str(m), str(f)) for s, m, f in zip(secs, rc["Message"], flags) if pd.notna(s)]
+        return replay.encode(*replay.from_session(_sess_obj, _sess_obj.laps, messages, _team_colour, race))
+    except Exception as exc:
+        logging.warning(f"Race replay unavailable for {sess_k}: {exc!r}")
+        return None
 
 
 # ── Ghost Lap Head-to-Head Animation (Issue #216) ─────────────────────────────
