@@ -86,6 +86,17 @@
 .rp-card dt { font-size: 11px; line-height: 16px; color: var(--md-on-surface-variant); }
 .rp-card dd { margin: 0; font-size: 16px; line-height: 22px; font-weight: 500; font-variant-numeric: tabular-nums; min-width: 3.2em; white-space: nowrap; }
 
+.rp-onboard { position: relative; overflow: hidden; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 12px !important; border-radius: 20px; background: var(--md-primary) !important; color: var(--md-on-primary) !important; font-weight: 500 !important; }
+.rp-onboard svg { width: 20px; height: 20px; }
+/* On board: the scene is daylight in both themes, and the readings are on the wheel */
+.rp.onboard .rp-stage canvas { cursor: ew-resize; }
+.rp.onboard .rp-lap { padding: 2px 14px; border-radius: 12px; background: rgb(20 18 16 / 0.75); color: #fff; font-size: 22px; line-height: 32px; }
+.rp.onboard .rp-lap small { color: #d6c3b6; }
+.rp.onboard .rp-card { left: 16px; right: auto; top: 60px; bottom: auto; padding: 4px 4px 4px 12px; gap: 4px; border-left-width: 4px; border-radius: 12px; flex-wrap: nowrap; }
+.rp.onboard .rp-card h3 { font-size: 14px; }
+.rp.onboard .rp-card :is(p, dl, .rp-onboard) { display: none; }
+.rp.onboard .rp-card .rp-icon { position: static; width: 40px; height: 40px; }
+
 /* Controls */
 .rp-bar { grid-area: bar; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 8px 16px 12px; border-radius: 28px; background: var(--md-surface-container); }
 .rp-play { position: relative; overflow: hidden; display: grid; place-items: center; width: 64px; height: 56px; border-radius: 28px !important; background: var(--md-primary-container) !important; color: var(--md-on-primary-container) !important; transition: border-radius 0.35s var(--md-spring), width 0.35s var(--md-spring); }
@@ -145,6 +156,8 @@
   .rp-card dt { white-space: nowrap; }
   .rp-card dd { font-size: 15px; min-width: 0; }
   .rp-card .rp-icon { position: absolute; top: 2px; right: 4px; }
+  .rp-card .rp-onboard { order: 1; margin: 0 44px 0 auto; }
+  .rp-card dl { order: 2; }
 }
 @media (prefers-reduced-motion: reduce) {
   .rp *, .rp { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }

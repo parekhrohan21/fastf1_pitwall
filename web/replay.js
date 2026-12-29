@@ -1,6 +1,7 @@
 /*
  * Race replay player (#224). A plain script with no libraries, so the GitHub Pages app loads it
- * with <script src> and the dashboard embeds it in an iframe. File format: src/data/replay.py.
+ * with <script src> and the dashboard embeds it in an iframe. Needs onboard.js first (car shapes and
+ * the on-board view). File format: src/data/replay.py.
  *
  *   const data = await PitWallReplay.decode(arrayBuffer);
  *   const player = PitWallReplay.mount(element, data, { autoplay: true });
@@ -19,6 +20,7 @@ const PitWallReplay = (() => {
     label: "M21.4 11.6l-9-9A2 2 0 0 0 11 2H4a2 2 0 0 0-2 2v7c0 .55.2 1.05.6 1.4l9 9a2 2 0 0 0 2.8 0l7-7a2 2 0 0 0 0-2.8M5.5 7A1.5 1.5 0 1 1 7 5.500 1.5 1.5 0 0 1 5.500 7",
     fit: "M5 15H3v4a2 2 0 0 0 2 2h4v-2H5zM5 5h4V3H5a2 2 0 0 0-2 2v4h2zm14-2h-4v2h4v4h2V5a2 2 0 0 0-2-2m0 16h-4v2h4a2 2 0 0 0 2-2v-4h-2zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8",
     full: "M7 14H5v5h5v-2H7zm-2-4h2V7h3V5H5zm12 7h-3v2h5v-5h-2zM14 5v2h3v3h2V5z",
+    onboard: "M17 10.500V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.500l4 4v-11z",
     close: "M19 6.400 17.600 5 12 10.600 6.400 5 5 6.400 10.600 12 5 17.600 6.400 19 12 13.400 17.600 19 19 17.600 13.400 12z",
   };
   const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
@@ -91,6 +93,7 @@ const PitWallReplay = (() => {
         <div class="rp-top"><div class="rp-lap" aria-live="off"></div><div class="rp-flag" role="status"></div></div>
         <div class="rp-tools">
           <button class="rp-icon" data-do="fit" aria-label="Show the whole circuit" title="Show the whole circuit">${icon("fit")}</button>
+          <button class="rp-icon" data-do="onboard" aria-label="On-board view" title="On-board view" aria-pressed="false">${icon("onboard")}</button>
           <button class="rp-icon" data-do="label" aria-label="Driver names" title="Driver names" aria-pressed="true">${icon("label")}</button>
           <button class="rp-icon" data-do="full" aria-label="Full screen" title="Full screen">${icon("full")}</button>
         </div>
@@ -122,7 +125,10 @@ const PitWallReplay = (() => {
     let t = clamp(opts.start ?? 0, t0, end), playing = false, rate = 0, speed = opts.speed || 10;
     let selected = -1, follow = false, labels = true, colours = {}, W = 0, H = 0, dpr = 1, lineW = 0;
     let frame = 0, lastNow = 0, lastBoard = -1e9, dirty = true, dead = false;
-    const xy = D.map(() => ({ x: 0, y: 0, on: false, v: 0 }));
+    const xy = D.map(() => ({ x: 0, y: 0, on: false, v: 0, h: null }));     // h: direction of travel, radians
+    const scene = PitWallOnboard.create(data);
+    let onboard = false, look = 0, view = null, mapSpeed = 0;     // view: the driver's eased heading
+    const colourOf = D.map(d => /^#[0-9a-f]{6}$/i.test(d.colour) ? d.colour : "#888888");
     const place = D.map(() => 0);
     const pits = D.map((_, i) => data.pits.filter(p => p[1] === i).map(p => [p[0], p[2]]));
 
@@ -171,6 +177,11 @@ const PitWallReplay = (() => {
         p.x = curve(d.x, i, f); p.y = curve(d.y, i, f);
         const a = Math.max(0, i - 1), b = Math.min(last, i + 2);
         p.v = d.x[a] === EMPTY || d.x[b] === EMPTY ? null : Math.hypot(d.x[b] - d.x[a], d.y[b] - d.y[a]) / 10 / ((b - a) * dt) * 3.6;
+        // Direction from half a second either side; a standing car points along the track
+        const ax = i > 0 && d.x[i - 1] !== EMPTY ? curve(d.x, i - 1, f) : p.x, ay = i > 0 && d.x[i - 1] !== EMPTY ? curve(d.y, i - 1, f) : p.y;
+        const more = i < last && d.x[i + 1] !== EMPTY, bx = more ? curve(d.x, i + 1, f) : p.x, by = more ? curve(d.y, i + 1, f) : p.y;
+        if (Math.hypot(bx - ax, by - ay) > 30) { p.h = Math.atan2(by - ay, bx - ax); p.still = false; }
+        else if (!p.still || p.h == null || Math.hypot(p.x - p.sx, p.y - p.sy) > 50) { p.h = scene.headingNear(p.x / 10, p.y / 10); p.still = true; p.sx = p.x; p.sy = p.y; }
       });
     }
     const isOut = d => d.out != null && t >= d.out;
@@ -191,6 +202,11 @@ const PitWallReplay = (() => {
       if (!row || t < 0) return null;
       for (let i = Math.min(Math.floor(t / data.gaps.dt), row.length - 1), n = 0; i >= 0 && n < 4; i--, n++) if (row[i] != null) return row[i];
       return null;
+    }
+    /** Gap to the car in front, "+1.2", or "" when it is not known. */
+    function gapAhead(k, list) {
+      const i = list.indexOf(k), g = gap(k), a = i > 1 ? gap(list[i - 1]) : i === 1 ? 0 : null;
+      return isOut(D[k]) || g == null || a == null || g < 0 || a < 0 || g < a ? "" : `+${((g - a) / 100).toFixed(1)}`;
     }
     const gapText = g => g == null ? "" : g < 0 ? `+${-g} lap${g < -1 ? "s" : ""}` : `+${(g / 100).toFixed(1)}`;
 
@@ -240,9 +256,8 @@ const PitWallReplay = (() => {
     function detail(list) {
       const d = D[selected], i = list.indexOf(selected), out = isOut(d), li = before(d.laps, Math.max(t, 0), 1);
       const done = li > 0 ? d.laps[li - 1][2] : null, ty = tyre(d);
-      const g = gap(selected), ahead = i > 1 ? gap(list[i - 1]) : i === 1 ? 0 : null;
       const v = { pos: out ? "Out" : `P${i + 1}`, speed: out || xy[selected].v == null ? "–" : `${Math.round(xy[selected].v)}`, last: lapTime(done),
-        ahead: out || i < 1 || g == null || g < 0 || ahead == null || ahead < 0 ? "–" : `+${((g - ahead) / 100).toFixed(1)}`,
+        ahead: gapAhead(selected, list) || "–",
         tyre: ty ? `${ty.code} · ${ty.age}` : "–" };
       for (const key in v) set(card.querySelector(`[data-v=${key}]`), v[key]);
       card.querySelector("[data-v=tyre]").title = ty ? `${TYRE_NAMES[ty.code] || "Unknown"}, ${ty.age} laps old` : "";
@@ -258,10 +273,25 @@ const PitWallReplay = (() => {
           <div><dt>Position</dt><dd data-v="pos"></dd></div><div><dt>km/h</dt><dd data-v="speed"></dd></div>
           <div><dt>Ahead</dt><dd data-v="ahead"></dd></div><div><dt>Last lap</dt><dd data-v="last"></dd></div>
           <div><dt>Tyre, laps</dt><dd data-v="tyre"></dd></div></dl>
+          <button class="rp-onboard" data-do="onboard">${icon("onboard")}On board</button>
           <button class="rp-icon" data-do="unselect" aria-label="Stop following">${icon("close")}</button>`;
         goal.zoom = Math.max(goal.zoom, 2.6);
-      } else fit();
+      } else { setOnboard(false); fit(); }
+      view = null; look = 0;
       bands(); redraw();
+    }
+    /** On-board view of the selected driver, or of the leader when nobody is selected. */
+    function setOnboard(on) {
+      if (on === onboard) return;
+      if (on && selected < 0) select(order()[0]);
+      onboard = on; view = null; look = 0;
+      root.classList.toggle("onboard", on);
+      $(".rp-tools [data-do=onboard]").setAttribute("aria-pressed", on);
+      canvas.setAttribute("aria-label", on ? "The track from the driver's seat" : "Circuit map with the position of every car");
+      if (on) { mapSpeed = speed; setSpeed(1); }            // real time: 10x is a blur from the cockpit
+      else { follow = selected >= 0; if (speed === 1) setSpeed(mapSpeed); }
+      if (!calm) canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 350, easing: "ease-out" });
+      redraw();
     }
     function fit() { follow = false; goal.x = mid.x; goal.y = mid.y; goal.zoom = 1; dirty = true; }
 
@@ -273,9 +303,32 @@ const PitWallReplay = (() => {
     }
 
     // ── Drawing ──
-    function draw() {
+    function drawOnboard(ease) {
+      const cars = D.map((d, i) => ({ x: xy[i].x / 10, y: xy[i].y / 10, h: xy[i].h, on: xy[i].on, colour: colourOf[i], code: d.code, tyre: TYRES[(tyre(d) || {}).code] || "#888888" }));
+      const me = cars[selected], v = xy[selected].v, pit = inPit(selected), aim = xy[selected].still ? me.h : scene.roadHeading(me, pit);
+      view = view == null ? aim : view + PitWallOnboard.turn(aim - view) * ease;
+      me.h = view;
+      const list = order();
+      scene.draw(ctx, W, H, { me: selected, cars, inPit: pit, look, labels, moving: v > 8, dash: {
+        pos: isOut(D[selected]) ? "Out" : `P${list.indexOf(selected) + 1}`, speed: v == null ? "–" : String(Math.round(v)),
+        gap: gapAhead(selected, list) } });
+      // Small map, with this car in the theme colour
+      const m = Math.min(110, W * 0.26), k = m / Math.max(bw, bh);
+      ctx.save();
+      ctx.translate(20 + m / 2, 118 + m / 2); ctx.scale(k, k); ctx.translate(-mid.x, mid.y);
+      ctx.lineJoin = "round"; ctx.strokeStyle = "rgb(20 18 16 / 0.75)"; ctx.lineWidth = 7 / k; ctx.stroke(path);
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 2 / k; ctx.stroke(path);
+      for (const j of D.map((_, n) => n).sort((p, q) => (p === selected) - (q === selected))) {
+        if (!xy[j].on || isOut(D[j])) continue;
+        ctx.fillStyle = "#141210"; ctx.beginPath(); ctx.arc(xy[j].x, -xy[j].y, (j === selected ? 7 : 4) / k, 0, 7); ctx.fill();
+        ctx.fillStyle = colourOf[j]; ctx.beginPath(); ctx.arc(xy[j].x, -xy[j].y, (j === selected ? 5 : 3) / k, 0, 7); ctx.fill();
+      }
+      ctx.restore();
+    }
+    function draw(ease) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
+      if (onboard && xy[selected].on) return drawOnboard(ease);
       const k = base * cam.zoom, thick = clamp(9 * Math.sqrt(cam.zoom), 9, 26);
       ctx.save();
       ctx.translate(W / 2, H / 2);
@@ -293,6 +346,7 @@ const PitWallReplay = (() => {
       ctx.save(); ctx.translate(ax, ay); ctx.rotate(a); ctx.fillStyle = colours.text; ctx.fillRect(-1.5, -thick * 0.9, 3, thick * 1.8); ctx.restore();
 
       const s = clamp((t - t0) / dt, 0, last), list = D.map((_, i) => i).sort((p, q) => (p === selected) - (q === selected) || place[q] - place[p]);
+      // Cars are drawn larger than life until the map is zoomed in far enough
       const size = clamp(6.5 * Math.pow(cam.zoom, 0.35), 6.5, 13), names = [];
       for (const i of list) {
         const p = xy[i], d = D[i];
@@ -308,16 +362,15 @@ const PitWallReplay = (() => {
             const q = s - n * 0.5, j = Math.floor(q);
             if (j < 0 || d.x[j] === EMPTY) break;
             const [nx, ny] = toScreen(curve(d.x, j, q - j), curve(d.y, j, q - j));
-            ctx.globalAlpha = 0.5 * (1 - n / 11); ctx.lineWidth = size * 1.1 * (1 - n / 14);
+            ctx.globalAlpha = 0.5 * (1 - n / 11); ctx.lineWidth = size * 0.8 * (1 - n / 14);
             ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(nx, ny); ctx.stroke();
             [px, py] = [nx, ny];
           }
           ctx.globalAlpha = selected >= 0 && !sel ? 0.8 : 1;
         }
-        const r = sel ? size * 1.35 : size;
-        if (sel) { ctx.fillStyle = colours.primary; ctx.beginPath(); ctx.arc(x, y, r + 5, 0, 7); ctx.fill(); }
-        ctx.fillStyle = colours.surface; ctx.beginPath(); ctx.arc(x, y, r + 2, 0, 7); ctx.fill();
-        ctx.fillStyle = d.colour; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+        const angle = (turned ? Math.PI / 2 : 0) - p.h, long = Math.max(size * (sel ? 4.2 : 3.6), 56 * k), r = long * (0.2 + 0.34 * Math.abs(Math.cos(angle)));
+        if (sel) { ctx.fillStyle = colours.primary; ctx.globalAlpha = 0.35; ctx.beginPath(); ctx.arc(x, y, long * 0.68, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
+        PitWallOnboard.drawTop(ctx, x, y, angle, long, colourOf[i], colours.surface);
         if ((labels && !out) || sel) names.push([i, x + r + 6, y, sel]);
         ctx.globalAlpha = 1;
       }
@@ -361,12 +414,13 @@ const PitWallReplay = (() => {
         cam.x += (goal.x - cam.x) * e; cam.y += (goal.y - cam.y) * e; cam.zoom += (goal.zoom - cam.zoom) * e;
         dirty = true;
       }
+      if (look && !fingers.size) { look = Math.abs(look) < 0.004 ? 0 : look * (1 - ease(5)); dirty = true; }
       if (!dirty) return;
       dirty = false;
       locate();
       if (now - lastBoard > 200) { lastBoard = now; board(); }
       else if (!rate) dirty = true;         // finish with an up-to-date board
-      draw(); timeline();
+      draw(ease(10 + rate * 4)); timeline();
     }
     function play(on) {
       if (on && t >= end - 0.5) t = 0;
@@ -394,6 +448,7 @@ const PitWallReplay = (() => {
 
     // ── Input ──
     const actions = {
+      onboard: () => setOnboard(!onboard),
       play: () => play(!playing), prev: () => lapJump(-1), next: () => lapJump(1), fit: () => (selected >= 0 ? select(-1) : fit()), unselect: () => select(-1),
       label: b => { labels = !labels; b.setAttribute("aria-pressed", labels); dirty = true; },
       full: () => document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen().catch(() => {}),
@@ -414,7 +469,9 @@ const PitWallReplay = (() => {
       } else if (e.key === " " && !e.target.closest("button")) play(!playing);
       else if (e.key === "ArrowRight" && e.target !== slider) seek(t + 10);
       else if (e.key === "ArrowLeft" && e.target !== slider) seek(t - 10);
+      else if (e.key === "Escape" && onboard) setOnboard(false);
       else if (e.key === "Escape" && selected >= 0) select(-1);
+      else if (e.key === "o") setOnboard(!onboard);
       else return;
       e.preventDefault();
     }
@@ -424,6 +481,7 @@ const PitWallReplay = (() => {
     const fingers = new Map();
     let moved = 0, pinch = 0;
     function zoomAt(px, py, factor) {
+      if (onboard) return;
       const z = clamp(goal.zoom * factor, 1, 14);
       if (!follow) {
         const [dx, dy] = toWorldDelta(px - W / 2, py - H / 2), k = 1 - goal.zoom / z;
@@ -444,6 +502,7 @@ const PitWallReplay = (() => {
       if (fingers.size === 1) {
         moved += Math.hypot(now[0] - old[0], now[1] - old[1]);
         if (moved < 6) return;
+        if (onboard) { look = clamp(look - (now[0] - old[0]) / W * 2, -1.3, 1.3); dirty = true; return; }     // look around
         follow = false;
         const [dx, dy] = toWorldDelta(now[0] - old[0], now[1] - old[1]);
         goal.x = clamp(goal.x - dx, box[0], box[1]); goal.y = clamp(goal.y - dy, box[2], box[3]);
@@ -457,7 +516,7 @@ const PitWallReplay = (() => {
     const up = e => {
       const p = fingers.get(e.pointerId);
       fingers.delete(e.pointerId); pinch = 0;
-      if (!p || moved >= 6 || e.type !== "pointerup") return;
+      if (!p || onboard || moved >= 6 || e.type !== "pointerup") return;
       let best = -1, near = 26;
       xy.forEach((c, i) => { if (!c.on) return; const [x, y] = toScreen(c.x, c.y), d = Math.hypot(x - p[0], y - p[1]); if (d < near) { near = d; best = i; } });
       if (best >= 0) select(best === selected ? -1 : best);
@@ -476,7 +535,8 @@ const PitWallReplay = (() => {
     if (opts.autoplay && !calm) play(true);
 
     return {
-      seek, select, play, setSpeed,
+      seek, select, play, setSpeed, setOnboard,
+      get onboard() { return onboard; },
       get time() { return t; }, get playing() { return playing; }, get selected() { return selected; },
       destroy() {
         dead = true;

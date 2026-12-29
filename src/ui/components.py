@@ -1029,9 +1029,9 @@ def _render_position_section(sess_k, laps_df, highlight_drivers, highlight_colou
 
 @lru_cache(maxsize=1)
 def _replay_player() -> tuple[str, str]:
-    """The player's CSS and JavaScript, shared with the GitHub Pages app (web/)."""
+    """The player's CSS and JavaScript (onboard.js must come first), shared with the GitHub Pages app (web/)."""
     web = Path(__file__).resolve().parents[2] / "web"
-    return (web / "replay.css").read_text(encoding="utf-8"), (web / "replay.js").read_text(encoding="utf-8")
+    return (web / "replay.css").read_text(encoding="utf-8"), "\n".join((web / f).read_text(encoding="utf-8") for f in ("onboard.js", "replay.js"))
 
 
 def _replay_html(blob: bytes, dark: bool) -> str:
@@ -1115,7 +1115,7 @@ def render_maps_block(session_obj, sess_k: str, driver: str, colour: str, lap, k
                         "Races and Sprints from 2023 on have one.")
             else:
                 components.html(_replay_html(blob, st.session_state.get("dark_mode", True)), height=760)
-                st.caption("Tap a car or a name to follow a driver. Drag to move the map; pinch or scroll to zoom.")
+                st.caption("Tap a car or a name to follow a driver, then **On board** to see the race from the cockpit. Drag to move the map; pinch or scroll to zoom.")
         else:
             st.info("Load a session to view animated replay.")
             

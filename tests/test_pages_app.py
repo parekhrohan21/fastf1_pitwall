@@ -24,7 +24,7 @@ def test_every_file_the_page_and_the_worker_name_exists():
 def test_the_app_works_from_a_sub_path_and_loads_nothing_from_other_sites():
     m = json.loads(_text("manifest.json"))
     assert m["start_url"] == m["scope"] == "./"
-    for name in ("index.html", "app.js", "replay.js", "sw.js", "app.css", "replay.css"):
+    for name in ("index.html", "app.js", "onboard.js", "replay.js", "sw.js", "app.css", "replay.css"):
         assert not re.search(r'(?:src|url|fetch|import)\s*[=(]\s*["\']?(?:https?:|/)', _text(name)), name
     assert "default-src 'self'" in _text("index.html")
 
@@ -37,3 +37,14 @@ def test_player_reads_the_version_and_markers_the_writer_uses():
 def test_data_credit_and_licence_are_shown():
     page = _text("index.html")
     assert "openf1.org" in page and "by-nc-sa/4.0" in page and "not affiliated with Formula 1" in page
+
+
+def test_the_player_gets_the_onboard_view_first_everywhere():
+    """replay.js uses PitWallOnboard, so the page, the worker and the dashboard must all load it, and first."""
+    from src.ui import components
+
+    page = _text("index.html")
+    assert page.index('src="onboard.js"') < page.index('src="replay.js"')
+    assert '"onboard.js"' in _text("sw.js")
+    _, js = components._replay_player()
+    assert js.index("const PitWallOnboard") < js.index("const PitWallReplay") and "</script" not in js

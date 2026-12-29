@@ -1,6 +1,6 @@
 /* Offline support: the app itself, plus the races that were opened (#224). */
-const SHELL = "shell-v1", RACES = "races-v1", KEEP = 20;
-const FILES = ["./", "index.html", "theme.js", "replay.css", "app.css", "replay.js", "app.js", "manifest.json", "icons/icon-192.png"];
+const SHELL = "shell-v2", RACES = "races-v1", KEEP = 20;
+const FILES = ["./", "index.html", "theme.js", "replay.css", "app.css", "onboard.js", "replay.js", "app.js", "manifest.json", "icons/icon-192.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
