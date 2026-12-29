@@ -4,7 +4,7 @@ plugins {
 
 // Address the app opens on first launch: -Ppitwall.url=https://... or PITWALL_URL.
 // Left empty, the app asks for it.
-def serverUrl = (project.findProperty('pitwall.url') ?: System.getenv('PITWALL_URL') ?: '').trim()
+def serverUrl = (System.getenv('PITWALL_URL') ?: project.findProperty('pitwall.url') ?: '').trim()
 if (!(serverUrl ==~ /(https?:\/\/[A-Za-z0-9.:\/_-]+)?/)) {
     throw new GradleException("pitwall.url must be a plain http(s) address, got: ${serverUrl}")
 }

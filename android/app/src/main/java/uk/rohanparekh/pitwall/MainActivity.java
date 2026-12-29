@@ -37,8 +37,8 @@ import android.widget.Toast;
 /**
  * Android shell for the Pit Wall web app (issue #223).
  *
- * <p>The analysis runs on a Pit Wall server; this activity shows it full screen and adds what a
- * browser tab would provide: downloads, full-screen video, the back button and a retry screen.
+ * <p>It opens the GitHub Pages app (issue #224) unless the user points it at their own Pit Wall
+ * dashboard. This activity shows the page full screen and adds what a browser tab would provide: downloads, full-screen video, the back button and a retry screen.
  * One of three views is visible at a time: the web page, the address form, or the error screen.
  */
 public class MainActivity extends Activity {
@@ -108,7 +108,9 @@ public class MainActivity extends Activity {
     }
 
     private void connect() {
-        String url = ServerAddress.normalise(address.getText().toString());
+        String typed = address.getText().toString().trim();
+        // Left empty: back to the address built into the APK
+        String url = ServerAddress.normalise(typed.isEmpty() ? BuildConfig.SERVER_URL : typed);
         if (url == null) {
             setupMessage.setText(R.string.bad_address);
             setupMessage.setVisibility(View.VISIBLE);
@@ -116,7 +118,8 @@ public class MainActivity extends Activity {
         }
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(address.getWindowToken(), 0);
         server = url;
-        prefs().edit().putString(KEY_SERVER, url).apply();
+        if (typed.isEmpty()) prefs().edit().remove(KEY_SERVER).apply();
+        else prefs().edit().putString(KEY_SERVER, url).apply();
         open();
     }
 
