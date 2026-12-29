@@ -10751,6 +10751,21 @@ def _load_replay(sess_k: str, _sess_obj, race: bool) -> bytes | None:
         return None
 
 
+@st.cache_data(show_spinner=False, ttl=3600, max_entries=16)
+def _replay_corners(sess_k: str, _sess_obj) -> list[list]:
+    """Official corners for the replay's corner camera as [number, letter, x, y]; [] when not known."""
+    try:
+        if isinstance(_sess_obj, FreeF1Session):        # its get_circuit_info can fall back to estimated corners
+            found = [(c["number"], c.get("letter"), c["trackPosition"]["x"], c["trackPosition"]["y"])
+                     for c in (_sess_obj._fetch_raw_multiviewer_circuit() or {}).get("corners") or []]
+        else:
+            found = _sess_obj.get_circuit_info().corners[["Number", "Letter", "X", "Y"]].itertuples(index=False)
+        return [[int(n), str(letter or ""), round(float(x)), round(float(y))] for n, letter, x, y in found]
+    except Exception as exc:
+        logging.warning(f"Replay corners unavailable for {sess_k}: {exc!r}")
+        return []
+
+
 # ── Ghost Lap Head-to-Head Animation (Issue #216) ─────────────────────────────
 # CHANGE (#216): Align two selected laps onto a shared time base so both cars
 # can race head-to-head on the circuit outline with live gap, speed and gear.

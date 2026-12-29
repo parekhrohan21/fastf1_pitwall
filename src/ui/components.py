@@ -16,6 +16,7 @@ Rendering Guardrails:
 """
 
 import base64
+import json
 from functools import lru_cache
 from pathlib import Path
 
@@ -49,7 +50,7 @@ from src.data.loader import (
     CHAMP_NO_POINTS, ChampFetchError, _build_points_progression, _champ_contention, _champ_fl_point,
     _champ_max_left, _champ_points, _earliest_clinch, _leader_requirement, _load_championship_state,
     _load_session_swing, _magic_number, _next_event_scenarios,
-    BATTLE_VSC_END_S, SCI_KINDS, SCI_REF_WINDOW_S, _load_sc_impact, _load_replay,
+    BATTLE_VSC_END_S, SCI_KINDS, SCI_REF_WINDOW_S, _load_sc_impact, _load_replay, _replay_corners,
     _build_ghost_lap_cached
 )
 from src.charts.plotly import (
@@ -1034,7 +1035,7 @@ def _replay_player() -> tuple[str, str]:
     return (web / "replay.css").read_text(encoding="utf-8"), "\n".join((web / f).read_text(encoding="utf-8") for f in ("onboard.js", "replay.js"))
 
 
-def _replay_html(blob: bytes, dark: bool) -> str:
+def _replay_html(blob: bytes, dark: bool, corners: list[list] = ()) -> str:
     """A self-contained page with the replay player and one session's data, for components.html."""
     css, js = _replay_player()
     return (
@@ -1042,9 +1043,12 @@ def _replay_html(blob: bytes, dark: bool) -> str:
         f"<style>{css} html, body {{ margin: 0; height: 100%; background: transparent; }}\n@media (max-width: 840px) {{ .rp {{ grid-template-rows: 380px auto auto; }} }}</style><div id='replay' style='height:100%'></div>"
         f"<script>{js}\nconst bytes = Uint8Array.from(atob('{base64.b64encode(blob).decode()}'), c => c.charCodeAt(0));"
         "PitWallReplay.decode(bytes.buffer).then(d => {"
-        "const el = document.getElementById('replay'), frame = window.frameElement; PitWallReplay.mount(el, d);"
+        "const el = document.getElementById('replay'), frame = window.frameElement; "
+        f"PitWallReplay.mount(el, d, {{ corners: {json.dumps(list(corners))} }});"
         # Narrow screens stack the race order under the map: grow the frame so only the page scrolls
-        "const fit = () => frame && frame.style.setProperty('height', (innerWidth <= 840 ? el.firstElementChild.offsetHeight : 760) + 'px', 'important');"
+        "const fit = () => { if (!frame) return; frame.style.setProperty('height', (innerWidth <= 840 ? el.firstElementChild.offsetHeight : 760) + 'px', 'important');"
+        # Streamlit's own wrappers keep the height passed to components.html, so let them grow too
+        "for (let box = frame.parentElement, i = 0; box && i < 3 && !box.matches('[data-testid=stVerticalBlock]'); box = box.parentElement, i++) box.style.setProperty('height', 'auto', 'important'); };"
         "new ResizeObserver(fit).observe(el.firstElementChild); addEventListener('resize', fit); });</script></html>"
     )
 
@@ -1114,8 +1118,9 @@ def render_maps_block(session_obj, sess_k: str, driver: str, colour: str, lap, k
                 st.info("No replay for this session: there are no recorded car positions for it. "
                         "Races and Sprints from 2023 on have one.")
             else:
-                components.html(_replay_html(blob, st.session_state.get("dark_mode", True)), height=760)
-                st.caption("Tap a car or a name to follow a driver, then **On board** to see the race from the cockpit. Drag to move the map; pinch or scroll to zoom.")
+                components.html(_replay_html(blob, st.session_state.get("dark_mode", True),
+                                             _replay_corners(sess_k, session_obj)), height=760)
+                st.caption("Tap a car or a name to follow a driver, and switch cameras under the picture: on board, a battle between two cars, or one corner. Drag to move the map or look around.")
         else:
             st.info("Load a session to view animated replay.")
             
