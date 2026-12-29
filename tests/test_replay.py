@@ -2,6 +2,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+import requests
 
 from src.data import replay
 from src.data.replay import EMPTY, STEP_S
@@ -140,3 +141,39 @@ def test_from_session_without_positions():
     session.pos_data = {}
     with pytest.raises(ValueError):
         replay.from_session(session, _session_laps())
+
+
+# ── Corners for the corner camera (#221) ─────────────────────────────────────
+
+class _Answer:
+    def __init__(self, status, body=None):
+        self.status_code, self.body = status, body
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(str(self.status_code))
+
+    def json(self):
+        return self.body
+
+
+def test_corners_for_the_web_app(monkeypatch):
+    from scripts import build_replays
+
+    found = {"corners": [{"number": 1, "trackPosition": {"x": 10.6, "y": -3.2}}, {"number": 9, "letter": "A", "trackPosition": {"x": 0, "y": 5}}]}
+    for answer, want in ((_Answer(200, found), [[1, "", 11, -3], [9, "A", 0, 5]]), (_Answer(404), []), (_Answer(500), None)):
+        monkeypatch.setattr(build_replays.requests, "get", lambda *a, answer=answer, **k: answer)
+        assert build_replays.corners(70, 2026) == want         # None: ask again on the next run
+
+
+def test_corners_for_the_dashboard():
+    from src.data import loader
+    from src.ui import components
+
+    class Session:
+        def get_circuit_info(self):
+            return type("Info", (), {"corners": pd.DataFrame({"X": [10.6], "Y": [-3.2], "Number": [4], "Letter": ["B"], "Angle": [0.0]})})
+
+    assert loader._replay_corners.__wrapped__("k", Session()) == [[4, "B", 11, -3]]
+    assert loader._replay_corners.__wrapped__("k", object()) == []         # no circuit information
+    assert 'corners: [[4, "B", 11, -3]]' in components._replay_html(b"x", True, [[4, "B", 11, -3]])
