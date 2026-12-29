@@ -1,0 +1,63 @@
+name: Publish Web App
+
+# Puts web/ on GitHub Pages together with the replay files, which live on the replay-data
+# branch so they stay out of main. Every Monday, and when started by hand, it first builds
+# replays for races that are missing. (#224)
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'web/**', '.github/workflows/pages.yml' ]
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      max:
+        description: Most new replays to build
+        default: '10'
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: write      # adds replay files to the replay-data branch
+  pages: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+      with:
+        ref: replay-data
+        path: web/data
+    - uses: actions/setup-python@v5
+      if: github.event_name != 'push'
+      with:
+        python-version: '3.11'
+    - name: Build missing replays
+      if: github.event_name != 'push'
+      env:
+        MAX: ${{ inputs.max || '10' }}
+      run: |
+        pip install --quiet numpy pandas requests
+        python scripts/build_replays.py web/data --max "$MAX"
+        cd web/data
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git add -A
+        git diff --cached --quiet || { git commit -q -m "Add new race replays"; git push -q; }
+    - name: Collect the site
+      run: rm -rf web/data/.git
+    - uses: actions/configure-pages@v5
+    - uses: actions/upload-pages-artifact@v3
+      with:
+        path: web
+    - id: deploy
+      uses: actions/deploy-pages@v4
