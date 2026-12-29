@@ -162,7 +162,7 @@ The application is built on a modern, high-performance telemetry analytics stack
 | **`fpdf2`** & **`Pillow`** | `≥ 2.7.5` / `≥ 10.0.0` | Broadcast-quality Post-Race Debrief PDF generation engine with high-DPI figure captures. |
 | **`kaleido`** | `≥ 0.2.1` | Static image rendering engine for Plotly figures during report compilation. |
 | **`imageio`** & **`imageio-ffmpeg`** | `≥ 2.34.0` / `≥ 0.5.1` | H.264 MP4 encoding for the Brag Video (optional: without them the clip falls back to an animated GIF built with Pillow). |
-| **`pytest`** & **`pytest-mock`** | `≥ 8.0.0` / `≥ 3.12.0` | Automated test suite execution (**402 unit/integration tests across 43 dedicated modules**). |
+| **`pytest`** & **`pytest-mock`** | `≥ 8.0.0` / `≥ 3.12.0` | Automated test suite execution (**407 unit/integration tests across 44 dedicated modules**). |
 
 > [!IMPORTANT]
 > **Streamlit Version Warning**: The dashboard strictly utilizes Streamlit's modern `width='stretch'` / `width='content'` parameterization. Running on older Streamlit versions (< 1.44.0) will cause deprecation warnings or layout rendering errors. Always use the pinned dependencies in `requirements.txt`.
@@ -254,7 +254,7 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 - **Dynamic Constructor Theming & Light/Dark Mode** ([Issue #112](https://github.com/parekhrohan21/fastf1_pitwall/issues/112), Commits `dbe8b59`, `a669c45`, `32160d7`): Automatically recolours cards, banners, and charts to match team liveries, with an instant toggle between midnight dark mode and light mode and full light-mode contrast overrides for BaseWeb selectboxes, virtualised dropdown popovers, checkboxes, toggles, and expanders.
 - **Connection Diagnostics & Anti-Bot Bypass** ([Issue #100](https://github.com/parekhrohan21/fastf1_pitwall/issues/100), [Issue #105](https://github.com/parekhrohan21/fastf1_pitwall/issues/105), Commit `abc2b87`): TLS impersonation (`curl_cffi`) and sidebar diagnostics to bypass CloudFront/Cloudflare 403 blocks. Displays the active data source in the sidebar diagnostics panel and probes both free APIs and upstream servers (`livetiming_rejects_requests`).
 - **Modular Architecture, Plain-Language Commentary & ADRs** ([Issue #82](https://github.com/parekhrohan21/fastf1_pitwall/issues/82), [Issue #164](https://github.com/parekhrohan21/fastf1_pitwall/issues/164), [Issue #172](https://github.com/parekhrohan21/fastf1_pitwall/issues/172), [Issue #177](https://github.com/parekhrohan21/fastf1_pitwall/issues/177)): Refactored into clean `src/` modules (`src/data/`, `src/charts/`, `src/ui/`), purged duplicate code from `app.py`, documented **42 Architecture Decision Records** in [DECISIONS.md](DECISIONS.md), and added a complete imported-function reference index, `@st.fragment` docstrings, and plain-language commentary across `app.py`'s 11-stage render pipeline, chart builders, and UI components.
-- **Automated Pytest Test Suite** ([Issue #83](https://github.com/parekhrohan21/fastf1_pitwall/issues/83)): Comprehensive test coverage with **402 automated pytest unit and integration tests** across 43 dedicated modules.
+- **Automated Pytest Test Suite** ([Issue #83](https://github.com/parekhrohan21/fastf1_pitwall/issues/83)): Comprehensive test coverage with **407 automated pytest unit and integration tests** across 44 dedicated modules.
 
 ---
 
@@ -340,7 +340,7 @@ fastf1_pitwall/
 │                               # weekend progression, dirty air, brag video, Safety Car & VSC impact,
 │                               # Ghost Lap Head-to-Head section (#216), championship & title scenarios,
 │                               # traction & export panels
-├── tests/                      # Automated Pytest suite (402 tests across 43 dedicated modules)
+├── tests/                      # Automated Pytest suite (407 tests across 44 dedicated modules)
 │   ├── conftest.py                     # Shared fixtures: mock Race / Qualifying / Practice results and laps tables
 │   ├── test_track_map_layout_217.py    # Track Map & Ghost Lap top-of-page layout order, fragment keys & fallback (#217)
 │   ├── test_ghost_lap.py               # Ghost Lap time alignment, sector-knot gap match, frame cap & Plotly animation (#216)
@@ -378,6 +378,7 @@ fastf1_pitwall/
 │   ├── test_tyre_crossover.py          # Quadratic degradation regression & cliff lap prediction
 │   ├── test_consistency.py             # Driver Consistency Index & stint pace distributions
 │   ├── test_replay.py                  # Replay file format, race order, flags, gaps & dashboard sessions (#224)
+│   ├── test_replay_cameras.py          # Battle and corner camera framing, run in Node (#221)
 │   ├── test_pages_app.py               # GitHub Pages app: files, manifest, offline list & publishing (#224)
 │   ├── test_weather_correlation.py     # Track temperature correlation & rain crossover detection
 │   ├── test_multi_year_comparison.py   # 500-pt distance grid cross-era telemetry comparisons
@@ -452,7 +453,7 @@ Before staging or committing any code, always run the pytest automated test suit
 ```bash
 python3.11 -m pytest tests/
 ```
-All **402 unit and integration tests** across 43 test modules must pass cleanly.
+All **407 unit and integration tests** across 44 test modules must pass cleanly.
 
 Then run a python syntax compilation check across all source modules:
 ```bash

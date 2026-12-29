@@ -994,11 +994,12 @@ The dashboard contains an automated unit testing suite targeting data-wrangling 
 
 ### Unit Tests (`pytest`)
 
-The tests reside in the `tests/` directory (402 tests across 43 modules):
+The tests reside in the `tests/` directory (407 tests across 44 modules):
 - `tests/__init__.py`: Package initialisation.
 - `tests/conftest.py`: Reusable `pytest` fixtures providing static mock `results` and `laps` DataFrames.
 - `tests/test_team_logo.py`: Every 2026 team has a white and a black logo address, 2024 and 2019–2023 use their own paths and names, and a team without a logo returns an empty string.
 - `tests/test_replay.py`: The replay file format, resampling, retirements, flag periods, race order and gaps, and replays built from a loaded session (real grid order, best-lap order outside races, no positions) (#224).
+- `tests/test_replay_cameras.py`: Runs `web/onboard.js` in Node: the battle camera keeps both cars in the picture at any gap up to 300 m, the corner camera stands outside the bend and sees it, and cars without a position are not drawn (#221). Skipped without Node.
 - `tests/test_pages_app.py`: The GitHub Pages app's files, manifest, offline file list and publishing workflow (#224).
 - `tests/test_web_app.py`: The manifest can be installed and its icons exist at their declared sizes, the maskable icon has no white corners, the Streamlit hosting settings, the page links to files instead of embedding them, and the Docker image uses `$PORT` and has a health check.
 - `tests/test_track_map_layout_217.py`: Verifies `_frag_track_map()` and `_frag_ghost_lap()` render in Stage 8 directly after `ensure_session_telemetry()`, Lap Time History, and Fuel-Adjusted Pace, preserve `@st.fragment` + distinct `key_suffix` values (`"sess1"`, `"sess2"`, `"single"`), and degrade gracefully when session/lap data is absent (#217).
