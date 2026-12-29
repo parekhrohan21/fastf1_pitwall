@@ -95,6 +95,7 @@ Pit Wall needs a running Python server. Host it once and it opens in any browser
 [parekhrohan21.github.io/fastf1_pitwall](https://parekhrohan21.github.io/fastf1_pitwall/) is a separate, lighter app in [web/](web): an animated Material Design replay of each Race and Sprint, plus a lap chart and tyre stints. GitHub Pages only serves files and cannot run Python, so the telemetry analysis stays in the dashboard.
 
 - **Replay**: every car on the circuit at 60 frames a second, from 1× to 60× speed. Tap a car to follow it, drag and zoom the map, and jump by lap. Safety Car, VSC and red flag periods are marked on the timeline.
+- **On board**: pick a driver and tap **On board** (or press `O`) to ride along in 3D: the track ahead, the other cars, the tyre compound, and speed, position and gap on the steering wheel. Drag to look around. The positions and speeds are real; hills are not in the data, and the track width, barriers and trees are drawn for looks.
 - **Offline**: races you have opened keep working without a connection, and the app can be installed from the browser.
 - **New races**: [pages.yml](.github/workflows/pages.yml) runs every Monday, builds any missing race from OpenF1 and publishes it. To add one sooner, run **Publish Web App** under **Actions**.
 - **Data**: the replay files are on the `replay-data` branch. They come from [OpenF1](https://openf1.org) under CC BY-NC-SA 4.0 (credit, non-commercial, same licence).
@@ -159,7 +160,7 @@ The application is built on a modern, high-performance telemetry analytics stack
 | **`fpdf2`** & **`Pillow`** | `≥ 2.7.5` / `≥ 10.0.0` | Broadcast-quality Post-Race Debrief PDF generation engine with high-DPI figure captures. |
 | **`kaleido`** | `≥ 0.2.1` | Static image rendering engine for Plotly figures during report compilation. |
 | **`imageio`** & **`imageio-ffmpeg`** | `≥ 2.34.0` / `≥ 0.5.1` | H.264 MP4 encoding for the Brag Video (optional: without them the clip falls back to an animated GIF built with Pillow). |
-| **`pytest`** & **`pytest-mock`** | `≥ 8.0.0` / `≥ 3.12.0` | Automated test suite execution (**399 unit/integration tests across 43 dedicated modules**). |
+| **`pytest`** & **`pytest-mock`** | `≥ 8.0.0` / `≥ 3.12.0` | Automated test suite execution (**400 unit/integration tests across 43 dedicated modules**). |
 
 > [!IMPORTANT]
 > **Streamlit Version Warning**: The dashboard strictly utilizes Streamlit's modern `width='stretch'` / `width='content'` parameterization. Running on older Streamlit versions (< 1.44.0) will cause deprecation warnings or layout rendering errors. Always use the pinned dependencies in `requirements.txt`.
@@ -228,7 +229,7 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 
 - **Interactive Speed & Mini-Sector Dominance Track Maps** ([Issue #4](https://github.com/parekhrohan21/fastf1_pitwall/issues/4), [Issue #78](https://github.com/parekhrohan21/fastf1_pitwall/issues/78)): A Plotly track map coloured by speed with secondary driver path overlays. In Compare Mode, the track is dynamically divided into 25 micro-sectors coloured by the driver who carried the highest average speed through that exact section.
 - **Driver Input Track Map** ([Issue #6](https://github.com/parekhrohan21/fastf1_pitwall/issues/6)): Visualises driver foot pedal telemetry directly onto the circuit layout (Green for 100% Throttle, Red for Braking, Yellow for Coasting), with side-by-side comparison support.
-- **Animated Race Replay** ([#224](https://github.com/parekhrohan21/fastf1_pitwall/issues/224)): The whole session at 60 frames a second, from 1× to 60×, with the live race order, gaps, tyres and Safety Car periods. Tap a car to follow it, drag and zoom the map, and jump by lap. Practice and qualifying rank drivers by best lap so far. It is the same player as the [web app](https://parekhrohan21.github.io/fastf1_pitwall/).
+- **Animated Race Replay** ([#224](https://github.com/parekhrohan21/fastf1_pitwall/issues/224)): The whole session at 60 frames a second, from 1× to 60×, with the live race order, gaps, tyres and Safety Car periods. Cars are drawn as small F1 cars in team colours. Tap one to follow it or ride **on board**, drag and zoom the map, and jump by lap. Practice and qualifying rank drivers by best lap so far. It is the same player as the [web app](https://parekhrohan21.github.io/fastf1_pitwall/).
 - **Ghost Lap Head-to-Head Animation** ([Issue #216](https://github.com/parekhrohan21/fastf1_pitwall/issues/216)): Race two selected laps against each other on the circuit outline on a shared clock (reusing the distance/sector alignment from `#199` so the final gap matches the official lap time difference). Shows a live HUD with elapsed time, running gap, speed, and gear for both cars, Play/Pause with `1×`–`8×` playback speed, and a timeline scrubber. Works for Driver Compare and Session Compare on the same circuit (refused on different circuits); built only on button press and cached inside `_frag_ghost_lap`.
 - **Track Temperature & Weather Impact Correlation** ([Issue #120](https://github.com/parekhrohan21/fastf1_pitwall/issues/120), [Issue #210](https://github.com/parekhrohan21/fastf1_pitwall/issues/210)): Correlates track/air temperatures, rainfall intensity, and humidity with lap time drop-offs. Renders a dual-axis chart overlaying Track Temperature (°C) on driver pace with auto-detected **Rain Crossover Windows** and Pearson pace-heat sensitivity scores, and gracefully falls back to plotting driver lap pace with an explanatory banner on historical 2018–2022 Jolpica-F1 sessions where track temperature sensors are unavailable.
 - **Multi-Driver Grid Analysis & Heatmaps** ([Issue #85](https://github.com/parekhrohan21/fastf1_pitwall/issues/85)): Grid-wide analytical matrix allowing users to select 3 to 20 drivers across the field. Renders interactive Plotly heatmaps for **Sector Split Deltas**, **Lap-by-Lap Pace Heatmap**, and **Top Speed Matrix**.
@@ -251,7 +252,7 @@ Issue numbers link directly to the corresponding GitHub issue and Pull Request. 
 - **Dynamic Constructor Theming & Light/Dark Mode** ([Issue #112](https://github.com/parekhrohan21/fastf1_pitwall/issues/112), Commits `dbe8b59`, `a669c45`, `32160d7`): Automatically recolours cards, banners, and charts to match team liveries, with an instant toggle between midnight dark mode and light mode and full light-mode contrast overrides for BaseWeb selectboxes, virtualised dropdown popovers, checkboxes, toggles, and expanders.
 - **Connection Diagnostics & Anti-Bot Bypass** ([Issue #100](https://github.com/parekhrohan21/fastf1_pitwall/issues/100), [Issue #105](https://github.com/parekhrohan21/fastf1_pitwall/issues/105), Commit `abc2b87`): TLS impersonation (`curl_cffi`) and sidebar diagnostics to bypass CloudFront/Cloudflare 403 blocks. Displays the active data source in the sidebar diagnostics panel and probes both free APIs and upstream servers (`livetiming_rejects_requests`).
 - **Modular Architecture, Plain-Language Commentary & ADRs** ([Issue #82](https://github.com/parekhrohan21/fastf1_pitwall/issues/82), [Issue #164](https://github.com/parekhrohan21/fastf1_pitwall/issues/164), [Issue #172](https://github.com/parekhrohan21/fastf1_pitwall/issues/172), [Issue #177](https://github.com/parekhrohan21/fastf1_pitwall/issues/177)): Refactored into clean `src/` modules (`src/data/`, `src/charts/`, `src/ui/`), purged duplicate code from `app.py`, documented **42 Architecture Decision Records** in [DECISIONS.md](DECISIONS.md), and added a complete imported-function reference index, `@st.fragment` docstrings, and plain-language commentary across `app.py`'s 11-stage render pipeline, chart builders, and UI components.
-- **Automated Pytest Test Suite** ([Issue #83](https://github.com/parekhrohan21/fastf1_pitwall/issues/83)): Comprehensive test coverage with **399 automated pytest unit and integration tests** across 43 dedicated modules.
+- **Automated Pytest Test Suite** ([Issue #83](https://github.com/parekhrohan21/fastf1_pitwall/issues/83)): Comprehensive test coverage with **400 automated pytest unit and integration tests** across 43 dedicated modules.
 
 ---
 
@@ -337,7 +338,7 @@ fastf1_pitwall/
 │                               # weekend progression, dirty air, brag video, Safety Car & VSC impact,
 │                               # Ghost Lap Head-to-Head section (#216), championship & title scenarios,
 │                               # traction & export panels
-├── tests/                      # Automated Pytest suite (399 tests across 43 dedicated modules)
+├── tests/                      # Automated Pytest suite (400 tests across 43 dedicated modules)
 │   ├── conftest.py                     # Shared fixtures: mock Race / Qualifying / Practice results and laps tables
 │   ├── test_track_map_layout_217.py    # Track Map & Ghost Lap top-of-page layout order, fragment keys & fallback (#217)
 │   ├── test_ghost_lap.py               # Ghost Lap time alignment, sector-knot gap match, frame cap & Plotly animation (#216)
@@ -449,7 +450,7 @@ Before staging or committing any code, always run the pytest automated test suit
 ```bash
 python3.11 -m pytest tests/
 ```
-All **399 unit and integration tests** across 43 test modules must pass cleanly.
+All **400 unit and integration tests** across 43 test modules must pass cleanly.
 
 Then run a python syntax compilation check across all source modules:
 ```bash
