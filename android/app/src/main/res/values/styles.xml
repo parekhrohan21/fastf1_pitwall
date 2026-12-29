@@ -2,6 +2,7 @@
 <resources>
     <style name="PitWall" parent="android:Theme.Material.NoActionBar">
         <item name="android:colorAccent">@color/accent</item>
+        <item name="android:buttonCornerRadius">26dp</item>
         <item name="android:colorPrimary">@color/background</item>
         <item name="android:windowBackground">@color/background</item>
         <item name="android:statusBarColor">@color/background</item>
