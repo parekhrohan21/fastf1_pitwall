@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en-GB" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Pit Wall: F1 race replays</title>
+  <meta name="description" content="Watch any Formula 1 race since 2023 again on a live circuit map, with the running order, tyres, gaps and pit stops.">
+  <meta name="theme-color" content="#17130f">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="replay.css">
+  <link rel="stylesheet" href="app.css">
+  <script src="theme.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <button class="icon" id="back" aria-label="All races" hidden>
+      <svg viewBox="0 0 24 24"><path d="M20 11H7.800l5.600-5.600L12 4l-8 8 8 8 1.400-1.400L7.800 13H20z"/></svg></button>
+    <h1 id="title" tabindex="-1">Pit Wall</h1>
+    <button class="icon" id="theme" aria-label="Switch between light and dark">
+      <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.360A5.390 5.390 0 0 1 12 6.500c0-1.340.5-2.560 1.360-3.400C12.920 3.040 12.460 3 12 3"/></svg></button>
+    <button class="icon" id="about" aria-label="About Pit Wall">
+      <svg viewBox="0 0 24 24"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20m0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16"/></svg></button>
+  </header>
+  <main id="view"><noscript>Pit Wall needs JavaScript.</noscript></main>
+
+  <dialog id="info" aria-labelledby="info-title">
+    <h2 id="info-title">About Pit Wall</h2>
+    <p>Race replays built from public timing data. Tap a car or a name to follow a driver. Drag to move the map, and pinch or scroll to zoom. Races you have opened also work offline.</p>
+    <p>Lap telemetry, strategy tools and the other analysis sections are in the full Pit Wall dashboard. <a href="https://github.com/parekhrohan21/fastf1_pitwall">Get it on GitHub</a>.</p>
+    <p class="small">Data: <a href="https://openf1.org">OpenF1</a>, licensed <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>, resampled for this app and shared under the same licence. For non-commercial use. Pit Wall is an independent project and is not affiliated with Formula 1 or the FIA.</p>
+    <form method="dialog"><button class="text">Close</button></form>
+  </dialog>
+
+  <script src="replay.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

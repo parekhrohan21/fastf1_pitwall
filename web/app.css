@@ -1,0 +1,101 @@
+/* Pit Wall web app shell, Material Design 3. Colour tokens come from replay.css. */
+* { box-sizing: border-box; }
+html { background: var(--md-surface); color: var(--md-on-surface); scrollbar-gutter: stable; }
+body { margin: 0; font: 400 16px/24px Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-tap-highlight-color: transparent; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+a { color: var(--md-primary); }
+:focus-visible { outline: 3px solid var(--md-primary); outline-offset: 2px; }
+h1:focus-visible { outline: none; }
+
+.bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 4px; min-height: 64px; padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left)); background: var(--md-surface); transition: background-color 0.3s; view-transition-name: bar; }
+.bar.lifted { background: var(--md-surface-container); }
+.bar h1 { flex: 1; margin: 0 8px; min-width: 0; font-size: 22px; line-height: 28px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon { position: relative; overflow: hidden; display: grid; place-items: center; width: 48px; height: 48px; flex: none; border-radius: 24px; }
+.icon[hidden] { display: none; }
+.icon:hover { background: color-mix(in srgb, var(--md-on-surface) 8%, transparent); }
+.icon svg { width: 24px; height: 24px; fill: currentColor; }
+
+main { max-width: 1440px; margin: 0 auto; padding: 8px max(16px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+
+/* Race list */
+.chips { display: flex; gap: 8px; margin: 24px 0 16px; overflow-x: auto; scrollbar-width: none; padding: 4px; }
+.chips button { position: relative; overflow: hidden; flex: none; height: 40px; padding: 0 18px; border: 1px solid var(--md-outline); border-radius: 12px; font-size: 14px; font-weight: 500; transition: background-color 0.2s, border-radius 0.3s var(--md-emphasized); }
+.chips button[aria-pressed="true"] { background: var(--md-secondary-container); color: var(--md-on-secondary-container); border-color: transparent; border-radius: 20px; }
+.races { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.race { position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) 84px; gap: 12px; align-items: center; min-height: 116px; padding: 16px; border-radius: 16px; background: var(--md-surface-container); color: inherit; text-decoration: none; transition: border-radius 0.35s var(--md-emphasized), background-color 0.2s; animation: rise 0.45s var(--md-emphasized) backwards; animation-delay: calc(min(var(--i), 14) * 25ms); }
+.race:hover { border-radius: 28px; background: var(--md-surface-high); }
+.race h2 { margin: 0; font-size: 16px; line-height: 22px; font-weight: 500; }
+.race p { margin: 4px 0 0; font-size: 14px; line-height: 20px; color: var(--md-on-surface-variant); }
+.race svg { width: 100%; height: 84px; overflow: visible; }
+.race path { fill: none; stroke: var(--md-primary); stroke-width: 3; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.race:hover path, .race:focus-visible path { stroke-dasharray: 100; animation: trace 1.4s var(--md-emphasized); }
+.race.hero { grid-template-columns: minmax(0, 1fr) minmax(120px, 40%); min-height: 240px; padding: 24px; border-radius: 28px; background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.race.hero h2 { font-size: clamp(28px, 5vw, 45px); line-height: 1.15; font-weight: 400; text-wrap: balance; }
+.race.hero p { color: inherit; font-size: 16px; line-height: 24px; }
+.race.hero svg { height: 200px; }
+.race.hero path { stroke: currentColor; stroke-width: 5; }
+.race.hero .go { display: inline-flex; align-items: center; height: 48px; margin-top: 20px; padding: 0 24px; border-radius: 24px; background: var(--md-primary); color: var(--md-on-primary); font-size: 16px; font-weight: 500; }
+@keyframes rise { from { opacity: 0; transform: translateY(24px); } }
+@keyframes trace { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+
+/* Race page */
+.tabs { position: relative; display: flex; margin-bottom: 12px; border-bottom: 1px solid var(--md-outline-variant); }
+.tabs button { position: relative; overflow: hidden; flex: 0 1 160px; height: 48px; font-size: 14px; font-weight: 500; color: var(--md-on-surface-variant); }
+.tabs button[aria-selected="true"] { color: var(--md-primary); }
+.tabs i { position: absolute; bottom: -1px; left: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--md-primary); transition: transform 0.4s var(--md-emphasized), width 0.4s var(--md-emphasized); }
+.panel[hidden] { display: none; }
+#p-replay { height: calc(100dvh - 64px - 61px - 32px); min-height: 520px; }
+.panel.chart { padding: 16px; border-radius: 28px; background: var(--md-surface-container); }
+.panel h2 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 400; }
+.panel .hint { margin: 4px 0 12px; font-size: 14px; line-height: 20px; color: var(--md-on-surface-variant); }
+.scroll { overflow-x: auto; }
+.lapchart { display: block; min-width: 640px; width: 100%; font-size: 12px; }
+.lapchart text { fill: var(--md-on-surface-variant); }
+.lapchart .grid { stroke: var(--md-outline-variant); stroke-width: 1; }
+.lapchart g.d { cursor: pointer; transition: opacity 0.25s; }
+.lapchart g.d polyline { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; stroke-dasharray: 1; animation: line 1.2s var(--md-emphasized); transition: stroke-width 0.2s; }
+.lapchart g.d .hit { stroke: transparent !important; stroke-width: 14; animation: none; }
+.lapchart g.d text { fill: var(--md-on-surface); font-weight: 500; }
+.lapchart.pick g.d { opacity: 0.18; }
+.lapchart.pick g.d.on { opacity: 1; }
+.lapchart.pick g.d.on polyline:not(.hit) { stroke-width: 5; }
+@keyframes line { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.stints { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; align-items: center; margin: 0; }
+.stints dt { font-size: 14px; font-weight: 500; }
+.stints dd { position: relative; height: 28px; margin: 0; }
+.stints span { position: absolute; top: 0; bottom: 0; display: grid; place-items: center; overflow: hidden; border-radius: 8px; background: var(--t); color: #1a1a1a; font-size: 12px; font-weight: 700; transform-origin: left; animation: grow 0.6s var(--md-emphasized) backwards; animation-delay: calc(var(--i) * 20ms); border: 1px solid var(--md-surface-container); }
+.stints span.w { color: #fff; }
+@keyframes grow { from { transform: scaleX(0); opacity: 0; } }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 16px 0 0; font-size: 14px; }
+.legend i { display: inline-block; width: 14px; height: 14px; margin-right: 6px; border-radius: 4px; vertical-align: -2px; background: var(--t); }
+
+/* Loading, errors, dialog */
+.state { display: grid; justify-items: center; align-content: center; gap: 20px; min-height: 60vh; text-align: center; }
+.state p { margin: 0; max-width: 40ch; }
+.spin { width: 48px; height: 48px; border-radius: 50%; border: 4px solid var(--md-secondary-container); border-top-color: var(--md-primary); animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+.fill, .text { position: relative; overflow: hidden; height: 48px; padding: 0 24px; border-radius: 24px; font-size: 14px; font-weight: 500; }
+.fill { background: var(--md-primary); color: var(--md-on-primary); }
+.text { color: var(--md-primary); }
+dialog { max-width: 520px; width: calc(100% - 32px); padding: 24px; border: 0; border-radius: 28px; background: var(--md-surface-high); color: var(--md-on-surface); }
+dialog[open] { animation: rise 0.4s var(--md-emphasized); }
+dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+dialog h2 { margin: 0 0 12px; font-size: 24px; line-height: 32px; font-weight: 400; }
+dialog p { margin: 0 0 12px; font-size: 14px; line-height: 20px; }
+dialog .small { color: var(--md-on-surface-variant); }
+dialog form { text-align: right; }
+
+/* The tapped card grows into the race page */
+::view-transition-group(*) { animation-duration: 0.4s; animation-timing-function: var(--md-emphasized); }
+@media (max-width: 840px) {
+  #p-replay { height: auto; }
+  .tabs button { flex: 1; }
+  .race.hero { grid-template-columns: 1fr; }
+  .race.hero svg { height: 150px; grid-row: 1; }
+  .panel.chart { padding: 16px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; }
+  .spin { animation-duration: 2s !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}

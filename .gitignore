@@ -34,3 +34,6 @@ test_cf.py
 
 # F1 account credentials (F1_USERNAME / F1_PASSWORD) — never commit
 .streamlit/secrets.toml
+
+# Replay files live on the replay-data branch (issue #224)
+web/data
