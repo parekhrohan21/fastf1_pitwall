@@ -2,7 +2,6 @@
 
 A professional-grade **Streamlit + FastF1** dashboard with a dynamic, data-driven styling engine for exploring lap telemetry, strategic pacing, and performance analytics from any Formula 1 session since 2018.
 
-
 **Try it now, nothing to install:**
 - **Web app**: [parekhrohan21.github.io/fastf1_pitwall](https://parekhrohan21.github.io/fastf1_pitwall/), animated replays of every Race and Sprint since 2023.
 - **Android**: download the APK from [Releases](https://github.com/parekhrohan21/fastf1_pitwall/releases/latest).
